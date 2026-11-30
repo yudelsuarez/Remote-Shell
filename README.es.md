@@ -35,7 +35,7 @@ necesita, lee o escucha la respuesta, dicta el siguiente prompt y envíalo.
 - **Una terminal de verdad.** Terminal a todo color con barra de teclas (Esc, Tab, Ctrl, flechas), un D-pad flotante con
   esquinas configurables, tus propios atajos y soporte para teclado físico.
 - **Imágenes dentro de la terminal.** Cuando un agente muestra una imagen, aparece ahí mismo. Tócala para verla en pantalla
-  completa, amplíala, márcala con el dedo y envíasela a cualquier agente.
+  completa, amplíala, márcala con el dedo y devuélvesela a ese agente.
 - **Dictado que puedes ver.** Habla en vez de escribir: el texto aparece en vivo en un borrador que puedes corregir antes de
   enviarlo. Por defecto, el dictado se hace en el propio teléfono.
 - **Te lee las respuestas.** "Leer desde aquí" lee en voz alta la respuesta de un agente, marcando lo que falta y la frase que

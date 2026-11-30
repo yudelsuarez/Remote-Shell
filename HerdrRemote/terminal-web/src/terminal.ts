@@ -2066,8 +2066,12 @@ function onTouchEnd(event: TouchEvent): void {
         if (!outside && image !== undefined && imageAt(x, y) === image && imageAction(image) !== 'none') { actOnImage(image, origin); return; }
         if (mouse !== 'none') { send({ type: 'rowclick', column: cell.col, row: cell.row, cols, rows, mouse, sgr: encoding }, origin); return; }
         if (outside) { return; }
-        if (image !== undefined) { if (imageAt(x, y) === image) { actOnImage(image, origin); } }
-        else { send({ type: 'tap' }, origin); }
+        if (image !== undefined) { if (imageAt(x, y) === image) { actOnImage(image, origin); } return; }
+        send({ type: 'tap' }, origin);
+        // A tap on a web link also selects all of it and offers Open link; programs with mouse tracking keep the tap as a click (above).
+        const previous = selectionLease;
+        selectionLease = origin;
+        if (!selection.beginLink(x, y)) { selectionLease = previous; }
       } };
       lastTap = tap;
       tapTimer = window.setTimeout(tap.deliver, DOUBLE_TAP_MS);

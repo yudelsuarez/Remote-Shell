@@ -35,7 +35,7 @@ read or listen to the answer, dictate the next prompt, and send it back.
 - **A real terminal.** Full-color terminal with a key bar (Esc, Tab, Ctrl, arrows), a floating D-pad with programmable corners,
   your own shortcuts, and hardware keyboard support.
 - **Images inside the terminal.** When an agent shows an image, it appears inline. Tap it to open it full screen, zoom in, draw
-  on it to mark what you mean, and send it back to any agent.
+  on it to mark what you mean, and send it back to that agent.
 - **Dictation you can see.** Talk instead of typing: the text appears live in a draft you can edit before sending. Dictation
   runs on the phone by default.
 - **It reads to you.** "Read from here" reads an agent's reply aloud, marking what is still to come and the sentence being

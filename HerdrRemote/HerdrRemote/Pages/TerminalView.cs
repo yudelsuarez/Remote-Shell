@@ -188,7 +188,7 @@ public sealed partial class TerminalView : HybridWebView
 	// The selection's edit menu as the page last reported it (selection.ts MenuState): what it offers and where it is, in the page's
 	// CSS pixels; null while it is hidden. Shown by the platform's own edit menu (TerminalView.iOS.cs: UIEditMenuInteraction;
 	// TerminalView.Android.cs: a floating ActionMode).
-	private sealed record EditMenu(int Id, bool Text, bool Readable, string Image, double X, double Y, double Width, double Height);
+	private sealed record EditMenu(int Id, bool Text, bool Readable, string Image, string[] Links, double X, double Y, double Width, double Height);
 
 	private EditMenu? _menu;
 
@@ -198,9 +198,20 @@ public sealed partial class TerminalView : HybridWebView
 		List<(string, string)> items = [];
 		if (_menu is null) { return items; }
 		(bool text, bool image) = ClipboardImage.Kinds();
+		// One link: Open link and Share; several (at most three): one Open per link, named by its address without the scheme. A long
+		// address keeps its host and its end, so links sharing a start still differ; 32 text elements is what one edit-menu item
+		// showed before cutting on an iPhone 13.
+		foreach ((string link, int i) in _menu.Links.Select((link, i) => (link, i)))
+		{
+			StringInfo name = new(link[(link.IndexOf("//", StringComparison.Ordinal) + 2)..]);
+			string host = name.String.Split('/')[0];
+			string shown = name.LengthInTextElements <= 32 ? name.String : host + "/…" + name.SubstringByTextElements(name.LengthInTextElements - Math.Max(1, 32 - host.Length - 2));
+			items.Add(($"openlink:{i}", _menu.Links.Length == 1 ? i18n.Translate("Open link") : string.Format(i18n.Translate("Open {0}"), shown)));
+		}
 		if (_menu.Text) { items.Add(("read", i18n.Translate("Read"))); }
 		if (_menu.Text && _menu.Readable) { items.Add(("readfrom", i18n.Translate("Read from here"))); }
 		if (_menu.Text) { items.Add(("copy", i18n.Translate("Copy"))); }
+		if (_menu.Links.Length == 1) { items.Add(("sharelink:0", i18n.Translate("Share"))); }
 		if (text || image) { items.Add(("paste", i18n.Translate("Paste"))); }
 		items.Add(("all", i18n.Translate("Select all")));
 		if (_menu.Image == "open") { items.Add(("image", i18n.Translate("Open image"))); }
@@ -211,6 +222,30 @@ public sealed partial class TerminalView : HybridWebView
 	// An item of the edit menu was chosen: the page does it (selection.ts act).
 	private void ActOnMenu(string action, string origin, int id)
 	{
+		// A link is opened or shared here (only http and https, as the page found it); the page then clears its selection.
+		int colon = action.IndexOf(':');
+		string kind = colon < 0 ? action : action[..colon];
+		if (kind is "openlink" or "sharelink")
+		{
+			int index = int.TryParse(action[(colon + 1)..], CultureInfo.InvariantCulture, out int n) ? n : -1;
+			if (_leaseActive && origin == _lease && _menu is { } menu && id == menu.Id && index >= 0 && index < menu.Links.Length && Uri.TryCreate(menu.Links[index], UriKind.Absolute, out Uri? uri) && uri.Scheme is "http" or "https")
+			{
+				MainThread.BeginInvokeOnMainThread(async () =>
+				{
+					try
+					{
+						if (kind == "openlink") { await Launcher.Default.OpenAsync(uri); }
+						else { await Share.Default.RequestAsync(new ShareTextRequest { Title = i18n.Translate("Share"), Uri = uri.AbsoluteUri }); }
+					}
+					catch (Exception ex)
+					{
+						Debug.WriteLine($"[ActOnMenu] {action} failed: {ex.GetType().Name}");
+					}
+				});
+				ActOnMenu("clear", origin, id);
+			}
+			return;
+		}
 		if (_leaseActive && origin == _lease && _menu is not null && id == _menu.Id)
 		{
 			Post("selaction", writer =>
@@ -823,8 +858,7 @@ public sealed partial class TerminalView : HybridWebView
 				break;
 			case "selmenu":
 				JsonElement menu = root.GetProperty("menu");
-				_menu = menu.ValueKind == JsonValueKind.Null ? null : new EditMenu(menu.GetProperty("id").GetInt32(), menu.GetProperty("text").GetBoolean(), menu.GetProperty("readable").GetBoolean(), menu.GetProperty("image").GetString() ?? "none",
-					menu.GetProperty("x").GetDouble(), menu.GetProperty("y").GetDouble(), menu.GetProperty("width").GetDouble(), menu.GetProperty("height").GetDouble());
+				_menu = menu.ValueKind == JsonValueKind.Null ? null : new EditMenu(menu.GetProperty("id").GetInt32(), menu.GetProperty("text").GetBoolean(), menu.GetProperty("readable").GetBoolean(), menu.GetProperty("image").GetString() ?? "none", [.. menu.GetProperty("links").EnumerateArray().Select(link => link.GetString() ?? "")], menu.GetProperty("x").GetDouble(), menu.GetProperty("y").GetDouble(), menu.GetProperty("width").GetDouble(), menu.GetProperty("height").GetDouble());
 				if (_menu is null) { DismissMenu(); }
 				else { PresentMenu(); }
 				break;

@@ -54,7 +54,7 @@ llaves que ya están ahí. Con la configuración predeterminada de OpenSSH, usa:
 
 - **Pestaña Herdr:** tus spaces, sus tabs y paneles, y cada agente con su estado. Toca un panel para abrir su terminal.
 - **En una terminal:** la barra de teclas te da Esc, Tab, Ctrl y flechas; el micrófono dicta; mantén pulsado sobre el texto y
-  elige **Leer desde aquí** para escucharlo.
+  elige **Leer desde aquí** para escucharlo; toca un enlace web para abrirlo o compartirlo.
 - **Pestaña Lector:** pega cualquier texto y escúchalo.
 - **Configuración:** tema, idioma, teclas y atajos, voz de lectura y dictado.
 

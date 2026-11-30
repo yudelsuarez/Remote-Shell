@@ -16,7 +16,7 @@ import { Anchors, type CellTags, type Holder, type Point, type Span } from './an
 export type { Point } from './anchor';
 
 // The native menu's capabilities and rectangle in page CSS pixels.
-export type MenuState = { id: number; text: boolean; readable: boolean; image: 'none' | 'open' | 'reload'; x: number; y: number; width: number; height: number } | null;
+export type MenuState = { id: number; text: boolean; readable: boolean; image: 'none' | 'open' | 'reload'; links: string[]; x: number; y: number; width: number; height: number } | null;
 
 export type MenuAction = 'read' | 'readfrom' | 'copy' | 'paste' | 'all' | 'image' | 'reloadimage' | 'clear';
 
@@ -47,6 +47,8 @@ const HANDLE_HIT_PX = 28;
 // Keep at most 64 characters at each selection endpoint.
 const SPAN_CHARS = 64;
 const KNOB_PX = 18;
+// At most three links in one menu (owner decision): more would push Read and Copy out of the phone's edit menu.
+const LINK_LIMIT = 3;
 
 export class Selection {
   private start: Point | null = null;
@@ -75,6 +77,9 @@ export class Selection {
   private menuText = false;
   private menuReadable = false;
   private menuImage = 'none';
+  private menuLinks = '';
+  // The web links inside the selection, found again only when its range or the buffer changes.
+  private linksFound: { key: string; links: string[] } = { key: '', links: [] };
   private capability: { readable: boolean; image: 'none' | 'open' | 'reload'; id?: number } = { readable: false, image: 'none' };
 
   constructor(private readonly deps: SelectionDeps) {
@@ -102,7 +107,8 @@ export class Selection {
   // Select the word under a hold, or show only the menu on a blank cell. Dragging extends the endpoint until release.
   begin(clientX: number, clientY: number): void {
     const point = this.pointAt(clientX, clientY);
-    const word = point === null ? null : this.wordAt(point);
+    const link = point === null ? null : this.linkAt(point);
+    const word: [Point, Point] | null = link !== null ? [link.first, link.last] : point === null ? null : this.wordAt(point);
     this.deps.started();
     if (word === null) {
       this.start = null;
@@ -119,7 +125,20 @@ export class Selection {
   // Double tap uses the same editable range and menu as a hold.
   beginParagraph(clientX: number, clientY: number): void {
     const point = this.pointAt(clientX, clientY);
-    const range = point === null ? null : this.deps.paragraphAt(point);
+    this.pick(point === null ? null : this.deps.paragraphAt(point), clientX, clientY);
+  }
+
+  // A tap on a web link selects the whole link and shows its menu (Open link, Copy, Share); false when no link is there.
+  beginLink(clientX: number, clientY: number): boolean {
+    const point = this.pointAt(clientX, clientY);
+    const found = point === null ? null : this.linkAt(point);
+    if (found === null) { return false; }
+    this.pick([found.first, found.last], clientX, clientY);
+    return true;
+  }
+
+  // Select a whole range at once (paragraph or link) with the same handles and menu as a hold; no range opens only the menu.
+  private pick(range: [Point, Point] | null, clientX: number, clientY: number): void {
     this.deps.started();
     [this.start, this.end] = range ?? [null, null];
     this.at = range === null ? { x: clientX, y: clientY } : null;
@@ -370,7 +389,7 @@ export class Selection {
     const away = first !== null && last !== null && (last.row < top || first.row >= top + term.rows);
     let state: MenuState = null;
     if (this.dragging === null && !this.moving && !away && this.at !== null) {
-      state = { id: 0, text: false, readable: false, image: this.capability.image, x: this.at.x - 1, y: this.at.y - 1, width: 2, height: 2 };
+      state = { id: 0, text: false, readable: false, image: this.capability.image, links: [], x: this.at.x - 1, y: this.at.y - 1, width: 2, height: 2 };
     } else if (this.dragging === null && !this.moving && !away && first !== null && last !== null) {
       // For one row, use the selected columns; across multiple rows, use the full screen width.
       const from = Math.max(first.row, top) - top;
@@ -381,15 +400,15 @@ export class Selection {
         text: this.hasText,
         readable: this.hasText && this.capability.readable && first.row >= top && first.row < top + term.rows,
         image: this.capability.image,
+        // Every web link the selection touches is offered whole (Open link, Share), so a paragraph or a rough selection is enough.
+        links: this.hasText ? this.linksIn(first, last) : [],
         x: screen.left + (one ? first.col : 0) * cellWidth,
         y: screen.top + from * cellHeight,
         width: (one ? last.col + 1 - first.col : term.cols) * cellWidth,
         height: (to - from + 1) * cellHeight,
       };
     }
-    if ((state === null) !== (this.menuSent === 'null') || first?.row !== this.menuStart?.row || first?.col !== this.menuStart?.col
-      || last?.row !== this.menuEnd?.row || last?.col !== this.menuEnd?.col || this.at?.x !== this.menuAt?.x || this.at?.y !== this.menuAt?.y
-      || (state?.text ?? false) !== this.menuText || (state?.readable ?? false) !== this.menuReadable || (state?.image ?? 'none') !== this.menuImage) {
+    if ((state === null) !== (this.menuSent === 'null') || first?.row !== this.menuStart?.row || first?.col !== this.menuStart?.col || last?.row !== this.menuEnd?.row || last?.col !== this.menuEnd?.col || this.at?.x !== this.menuAt?.x || this.at?.y !== this.menuAt?.y || (state?.text ?? false) !== this.menuText || (state?.readable ?? false) !== this.menuReadable || (state?.image ?? 'none') !== this.menuImage || (state?.links ?? []).join(' ') !== this.menuLinks) {
       this.menuId++;
       this.menuStart = first;
       this.menuEnd = last;
@@ -397,6 +416,7 @@ export class Selection {
       this.menuText = state?.text ?? false;
       this.menuReadable = state?.readable ?? false;
       this.menuImage = state?.image ?? 'none';
+      this.menuLinks = (state?.links ?? []).join(' ');
     }
     if (state !== null) { state.id = this.menuId; }
     const shown = JSON.stringify(state === null ? null : { ...state, x: Math.round(state.x), y: Math.round(state.y),
@@ -445,26 +465,107 @@ export class Selection {
 
   // A word is a run of non-blank cells, including the second half of wide characters. Blank cells have no word.
   private wordAt(point: Point): [Point, Point] | null {
-    const line = this.deps.term.buffer.active.getLine(point.row);
-    if (line === undefined) {
-      return null;
-    }
-    const blank = (col: number): boolean => {
-      const cell = line.getCell(col);
-      return cell === undefined || (cell.getWidth() !== 0 && cell.getChars().trim() === '');
-    };
-    if (blank(point.col)) {
+    if (this.blank(point.row, point.col)) {
       return null;
     }
     let left = point.col;
     let right = point.col;
-    while (left > 0 && !blank(left - 1)) {
+    while (left > 0 && !this.blank(point.row, left - 1)) {
       left--;
     }
-    while (right < this.deps.term.cols - 1 && !blank(right + 1)) {
+    while (right < this.deps.term.cols - 1 && !this.blank(point.row, right + 1)) {
       right++;
     }
     return [{ col: left, row: point.row }, { col: right, row: point.row }];
+  }
+
+  // The whole web links (at most LINK_LIMIT, each once) the selection touches, in reading order: a link cut at the selection's
+  // start, then each one that starts inside it. Found again only when the selected range changes, never per output frame.
+  private linksIn(first: Point, last: Point): string[] {
+    const key = `${first.row}:${first.col}:${last.row}:${last.col}`;
+    if (key === this.linksFound.key) { return this.linksFound.links; }
+    const buffer = this.deps.term.buffer.active;
+    const cut = this.linkAt(first);
+    const links: string[] = cut === null ? [] : [cut.url];
+    for (let row = first.row; row <= last.row && links.length < LINK_LIMIT; row++) {
+      // The row's selected text, with the cell each character starts in (the second half of a wide character has none).
+      const line = buffer.getLine(row);
+      let text = '';
+      const columns: number[] = [];
+      for (let col = row === first.row ? first.col : 0; col <= (row === last.row ? last.col : this.deps.term.cols - 1); col++) {
+        const cell = line?.getCell(col);
+        if (cell === undefined || cell.getWidth() === 0) { continue; }
+        const chars = cell.getChars() || ' ';
+        text += chars;
+        for (let k = 0; k < chars.length; k++) { columns.push(col); }
+      }
+      for (const match of text.matchAll(/https?:\/\//g)) {
+        const found = this.linkAt({ row, col: columns[match.index] });
+        if (found !== null && !links.includes(found.url)) { links.push(found.url); }
+        if (links.length === LINK_LIMIT) { break; }
+      }
+    }
+    this.linksFound = { key, links };
+    return links;
+  }
+
+  private blank(row: number, col: number): boolean {
+    const cell = this.deps.term.buffer.active.getLine(row)?.getCell(col);
+    return cell === undefined || (cell.getWidth() !== 0 && cell.getChars().trim() === '');
+  }
+
+  // A web link is the http(s) address inside the run of non-blank cells under the point, within the visible rows. A run that
+  // fills a row to its last column goes on at the start of the next one: the machine redraws rows one by one, so soft wraps carry
+  // no wrap flag here (owner-accepted; the selection shows the whole address before Open). Ellipses, box borders and CJK
+  // punctuation end it; trailing sentence punctuation, emphasis stars and an unmatched closing bracket are not part of it. The
+  // point must fall on the link itself.
+  private linkAt(point: Point): { first: Point; last: Point; url: string } | null {
+    const buffer = this.deps.term.buffer.active, cols = this.deps.term.cols, top = buffer.viewportY, bottom = top + this.deps.term.rows - 1;
+    if (this.blank(point.row, point.col)) { return null; }
+    let first: Point = { ...point };
+    let last: Point = { ...point };
+    for (;;) {
+      if (first.col > 0 && !this.blank(first.row, first.col - 1)) { first = { row: first.row, col: first.col - 1 }; }
+      else if (first.col === 0 && first.row > top && !this.blank(first.row - 1, cols - 1)) { first = { row: first.row - 1, col: cols - 1 }; }
+      else { break; }
+    }
+    for (;;) {
+      if (last.col < cols - 1 && !this.blank(last.row, last.col + 1)) { last = { row: last.row, col: last.col + 1 }; }
+      else if (last.col === cols - 1 && last.row < bottom && !this.blank(last.row + 1, 0)) { last = { row: last.row + 1, col: 0 }; }
+      else { break; }
+    }
+    // One entry per character (the second half of a wide character has none), with the cell it starts in.
+    const chars: { text: string; at: Point }[] = [];
+    for (let row = first.row; row <= last.row; row++) {
+      const line = buffer.getLine(row);
+      for (let col = row === first.row ? first.col : 0; col <= (row === last.row ? last.col : cols - 1); col++) {
+        const cell = line?.getCell(col);
+        if (cell !== undefined && cell.getWidth() !== 0) { chars.push({ text: cell.getChars(), at: { row, col } }); }
+      }
+    }
+    const text = chars.map((c) => c.text).join('');
+    const match = /https?:\/\/[^\s<>"'`\u2026\u2500-\u257f\u3000-\u303f\uff01-\uff0f]+/.exec(text);
+    if (match === null) { return null; }
+    let url = match[0];
+    for (;;) {
+      const end = url[url.length - 1];
+      const open = ({ ')': '(', ']': '[', '}': '{' } as Record<string, string | undefined>)[end];
+      if ('.,;:!?*'.includes(end) || (open !== undefined && url.split(open).length <= url.split(end).length - 1)) { url = url.slice(0, -1); }
+      else { break; }
+    }
+    // Map the link's character offsets back to cells.
+    let offset = 0, from = -1, to = -1;
+    for (let i = 0; i < chars.length; i++) {
+      if (offset === match.index) { from = i; }
+      offset += chars[i].text.length;
+      if (offset === match.index + url.length) { to = i; break; }
+    }
+    if (from < 0 || to < 0 || !/^https?:\/\/[^/]/.test(url)) { return null; }
+    const start = chars[from].at;
+    // A wide last character takes its second cell too, as a word selection does.
+    const end = buffer.getLine(chars[to].at.row)?.getCell(chars[to].at.col + 1)?.getWidth() === 0 ? { row: chars[to].at.row, col: chars[to].at.col + 1 } : chars[to].at;
+    const inside = (point.row > start.row || (point.row === start.row && point.col >= start.col)) && (point.row < end.row || (point.row === end.row && point.col <= end.col));
+    return inside ? { first: start, last: end, url } : null;
   }
 
   private screen(): HTMLElement {
