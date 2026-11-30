@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 
-// Native bounds clip a full-sized grid. Only a bottom obstruction authorizes translation.
+// Native bounds clip a full-sized grid. Only a bottom obstruction authorizes translation, and only to keep the cursor's row in view.
 export class KeyboardPan {
   private height?: number;
   private fullHeight?: number;
@@ -10,11 +10,13 @@ export class KeyboardPan {
   private held?: { request: number; drag: boolean };
 
   constructor(private readonly container: HTMLElement, private readonly term: Terminal, private readonly changed: () => void, private readonly selectedHit?: () => { first: number; last: number } | undefined) {
-    term.onResize(() => {
+    const later = () => {
       if (this.frame === 0 && this.keyboardClipped) {
         this.frame = window.requestAnimationFrame(() => { this.frame = 0; this.project(); });
       }
-    });
+    };
+    term.onResize(later);
+    term.onCursorMove(() => { if (!this.held) { later(); } });
   }
 
   private get full(): number { return this.fullHeight ?? this.container.clientHeight; }
@@ -96,17 +98,31 @@ export class KeyboardPan {
     this.held.request = this.offset;
   }
 
-  private bounds(): { lo: number; hi: number } {
+  private bounds(): { lo: number; hi: number; origin: number; height: number } {
     const screen = this.container.querySelector<HTMLElement>('.xterm-screen');
-    const origin = screen?.offsetTop ?? 0, hi = origin + (screen?.clientHeight ?? this.full) - this.visibleHeight;
-    return { lo: Math.min(hi, origin - this.visibleTop), hi };
+    const origin = screen?.offsetTop ?? 0, height = screen?.clientHeight ?? this.full, hi = origin + height - this.visibleHeight;
+    return { lo: Math.min(hi, origin - this.visibleTop), hi, origin, height };
   }
 
   private project(): void {
     let next = 0;
     if (this.keyboardClipped) {
-      const { lo, hi } = this.bounds();
-      next = Math.max(lo, Math.min(hi, this.held?.request ?? hi));
+      const { lo, hi, origin, height } = this.bounds();
+      const buffer = this.term.buffer.active, rows = this.term.rows, cursor = buffer.baseY + buffer.cursorY - buffer.viewportY, cell = height / rows;
+      next = this.held?.request ?? this.offset;
+      // Unheld, the view moves only when the cursor's row would be hidden: then it shows the rows the program draws below
+      // the cursor (an agent's box and status) as far as the cursor stays visible.
+      if (!this.held && cell > 0 && cursor >= 0 && cursor < rows) {
+        const top = origin + cursor * cell;
+        if (top + cell - next > this.visibleHeight) {
+          let last = rows - 1;
+          while (last > cursor && !buffer.getLine(buffer.viewportY + last)?.translateToString(true)) { last--; }
+          next = Math.min(origin + (last + 1) * cell - this.visibleHeight, top - this.visibleTop);
+        } else if (top - next < this.visibleTop) {
+          next = Math.max(0, top - this.visibleTop);
+        }
+      }
+      next = Math.max(lo, Math.min(hi, next));
     }
     if (next === this.offset) { return; }
     this.offset = next;

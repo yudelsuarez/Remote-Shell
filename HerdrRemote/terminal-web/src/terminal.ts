@@ -1540,6 +1540,7 @@ function receive(message: HostMessage): void {
       if (refocus && term.buffer.active.viewportY < term.buffer.active.baseY) {
         renderLease = lease;
         term.scrollToBottom();
+        keyboardPan.bottom();
       }
       selection.place();
       showSelectionMenu();
