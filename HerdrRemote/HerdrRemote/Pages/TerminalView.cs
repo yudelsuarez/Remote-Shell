@@ -192,6 +192,9 @@ public sealed partial class TerminalView : HybridWebView
 
 	private EditMenu? _menu;
 
+	// A link's name in the edit menu: 32 text elements fill about one menu item across a phone screen in portrait.
+	private const int ShownLink = 32;
+
 	// One action order on both platforms; unavailable operations are omitted.
 	private List<(string Action, string Title)> MenuItems()
 	{
@@ -199,13 +202,14 @@ public sealed partial class TerminalView : HybridWebView
 		if (_menu is null) { return items; }
 		(bool text, bool image) = ClipboardImage.Kinds();
 		// One link: Open link and Share; several (at most three): one Open per link, named by its address without the scheme. A long
-		// address keeps its host and its end, so links sharing a start still differ; 32 text elements is what one edit-menu item
-		// showed before cutting on an iPhone 13.
+		// address keeps its host and its end, so links sharing a start still differ, within ShownLink text elements.
 		foreach ((string link, int i) in _menu.Links.Select((link, i) => (link, i)))
 		{
 			StringInfo name = new(link[(link.IndexOf("//", StringComparison.Ordinal) + 2)..]);
-			string host = name.String.Split('/')[0];
-			string shown = name.LengthInTextElements <= 32 ? name.String : host + "/…" + name.SubstringByTextElements(name.LengthInTextElements - Math.Max(1, 32 - host.Length - 2));
+			// The host keeps at most half the name, so the end of the address always shows.
+			StringInfo host = new(name.String.Split('/')[0]);
+			string head = host.LengthInTextElements > ShownLink / 2 ? host.SubstringByTextElements(0, ShownLink / 2) : host.String;
+			string shown = name.LengthInTextElements <= ShownLink ? name.String : head + "…" + name.SubstringByTextElements(name.LengthInTextElements - (ShownLink - new StringInfo(head).LengthInTextElements - "…".Length));
 			items.Add(($"openlink:{i}", _menu.Links.Length == 1 ? i18n.Translate("Open link") : string.Format(i18n.Translate("Open {0}"), shown)));
 		}
 		if (_menu.Text) { items.Add(("read", i18n.Translate("Read"))); }
@@ -222,30 +226,6 @@ public sealed partial class TerminalView : HybridWebView
 	// An item of the edit menu was chosen: the page does it (selection.ts act).
 	private void ActOnMenu(string action, string origin, int id)
 	{
-		// A link is opened or shared here (only http and https, as the page found it); the page then clears its selection.
-		int colon = action.IndexOf(':');
-		string kind = colon < 0 ? action : action[..colon];
-		if (kind is "openlink" or "sharelink")
-		{
-			int index = int.TryParse(action[(colon + 1)..], CultureInfo.InvariantCulture, out int n) ? n : -1;
-			if (_leaseActive && origin == _lease && _menu is { } menu && id == menu.Id && index >= 0 && index < menu.Links.Length && Uri.TryCreate(menu.Links[index], UriKind.Absolute, out Uri? uri) && uri.Scheme is "http" or "https")
-			{
-				MainThread.BeginInvokeOnMainThread(async () =>
-				{
-					try
-					{
-						if (kind == "openlink") { await Launcher.Default.OpenAsync(uri); }
-						else { await Share.Default.RequestAsync(new ShareTextRequest { Title = i18n.Translate("Share"), Uri = uri.AbsoluteUri }); }
-					}
-					catch (Exception ex)
-					{
-						Debug.WriteLine($"[ActOnMenu] {action} failed: {ex.GetType().Name}");
-					}
-				});
-				ActOnMenu("clear", origin, id);
-			}
-			return;
-		}
 		if (_leaseActive && origin == _lease && _menu is not null && id == _menu.Id)
 		{
 			Post("selaction", writer =>
@@ -864,6 +844,25 @@ public sealed partial class TerminalView : HybridWebView
 				break;
 			case "tap":
 				Tapped?.Invoke();
+				break;
+			case "openlink":
+				// The page read this link from the screen when it was chosen; only web addresses open.
+				if (Uri.TryCreate(root.GetProperty("url").GetString(), UriKind.Absolute, out Uri? uri) && uri.Scheme is "http" or "https")
+				{
+					bool share = root.GetProperty("share").GetBoolean();
+					MainThread.BeginInvokeOnMainThread(async () =>
+					{
+						try
+						{
+							if (share) { await Share.Default.RequestAsync(new ShareTextRequest { Title = i18n.Translate("Share"), Uri = uri.AbsoluteUri }); }
+							else { await Launcher.Default.OpenAsync(uri); }
+						}
+						catch (Exception ex)
+						{
+							Debug.WriteLine($"[Receive] open link failed: {ex.GetType().Name}");
+						}
+					});
+				}
 				break;
 			case "readstart":
 				_menu = null;

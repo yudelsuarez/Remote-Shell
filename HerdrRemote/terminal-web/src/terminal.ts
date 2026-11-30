@@ -65,6 +65,7 @@ type ViewMessage =
   | { type: 'paste' }
   | { type: 'selmenu'; menu: MenuState }
   | { type: 'tap' }
+  | { type: 'openlink'; url: string; share: boolean }
   | { type: 'readstart'; texts: string[] }
   | { type: 'readadd'; id: number; seq: number; texts: string[] }
   | { type: 'readend'; id: number; truncated?: true }
@@ -840,6 +841,7 @@ const selection = new Selection({
     if (image !== undefined) { actOnImage(image, selectionLease); }
   },
   started: () => send({ type: 'selectstart' }, selectionLease),
+  openLink: (url, share) => send({ type: 'openlink', url, share }, selectionLease),
   menu: (menu) => {
     selectionMenu = menu;
     showSelectionMenu();
