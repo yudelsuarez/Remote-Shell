@@ -77,3 +77,33 @@ public sealed class TerminalHost : ContentView
 		}
 	}
 }
+
+// The visible, keyboard-safe window and the retained terminal's logical size are independent.
+public sealed class TerminalViewport : Layout
+{
+	internal Func<double, double>? CanvasHeight { get; set; }
+	internal event Action<double>? Arranged;
+
+	protected override Microsoft.Maui.Layouts.ILayoutManager CreateLayoutManager() => new Manager(this);
+
+	private sealed class Manager(TerminalViewport viewport) : Microsoft.Maui.Layouts.ILayoutManager
+	{
+		public Size Measure(double widthConstraint, double heightConstraint)
+		{
+			double width = double.IsFinite(widthConstraint) ? widthConstraint : 0;
+			double height = double.IsFinite(heightConstraint) ? heightConstraint : 0;
+			double full = Math.Max(0, viewport.CanvasHeight?.Invoke(width) ?? 0);
+			foreach (IView child in viewport) { child.Measure(width, full); }
+			return new Size(width, height);
+		}
+
+		public Size ArrangeChildren(Rect bounds)
+		{
+			double full = Math.Max(0, viewport.CanvasHeight?.Invoke(bounds.Width) ?? 0);
+			if (full <= 0) { return bounds.Size; }
+			foreach (IView child in viewport) { child.Arrange(new Rect(0, 0, bounds.Width, full)); }
+			viewport.Arranged?.Invoke(Math.Min(bounds.Height, full));
+			return bounds.Size;
+		}
+	}
+}

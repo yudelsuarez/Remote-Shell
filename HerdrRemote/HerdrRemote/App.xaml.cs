@@ -346,8 +346,8 @@ public partial class App : Application
 		AppShell shell = new();
 		Window window = new(shell);
 		shell.BindWindow(window);
-		shell.Loaded += ReaderShellLoaded;
-		if (shell.IsLoaded) { ReaderShellLoaded(shell, EventArgs.Empty); }
+		shell.Loaded += ShellLoaded;
+		if (shell.IsLoaded) { ShellLoaded(shell, EventArgs.Empty); }
 		window.Activated += (_, _) => SetSystemBarIcons();   // The root page appears before the Android activity is ready.
 		// Keep SSH alive for up to 15 minutes in the background, unless the OS ends it sooner. Reconnect on return if needed.
 		// Mark agents as backgrounded before pausing and foregrounded after resuming, so they do not draw or mark replies seen while away.
@@ -417,18 +417,25 @@ public partial class App : Application
 		finally { _openingReadingSource = false; }
 	}
 
+	// Notification taps that arrive before the window's shell is loaded (a cold start) wait for it.
 	private static bool _pendingReader;
+	private static (string PaneId, string? Machine)? _unloadedPane;
 
 	internal static void OpenReaderFromMedia() => MainThread.BeginInvokeOnMainThread(() =>
 	{
 		_pendingReader = true;
-		if (CurrentShell is { IsLoaded: true } shell) { ReaderShellLoaded(shell, EventArgs.Empty); }
+		if (CurrentShell is { IsLoaded: true } shell) { ShellLoaded(shell, EventArgs.Empty); }
 	});
 
-	private static async void ReaderShellLoaded(object? sender, EventArgs e)
+	private static async void ShellLoaded(object? sender, EventArgs e)
 	{
 		if (sender is not Shell shell || !shell.IsLoaded) { return; }
-		shell.Loaded -= ReaderShellLoaded;
+		shell.Loaded -= ShellLoaded;
+		if (_unloadedPane is { } tap)
+		{
+			_unloadedPane = null;
+			_ = OpenPaneFromNotification(tap.PaneId, tap.Machine);
+		}
 		if (!_pendingReader) { return; }
 		_pendingReader = false;
 		try { await GoToAsync("//Reader"); }
@@ -443,8 +450,17 @@ public partial class App : Application
 	internal static Task OpenPaneFromNotification(string paneId, string? machine)
 	{
 		if (CurrentShell is not AppShell owner) { return Task.CompletedTask; }
+		if (!owner.IsLoaded)
+		{
+			_unloadedPane = (paneId, machine);
+			return Task.CompletedTask;
+		}
 		string currentMachine = Remote.HerdrSession.MachineKey;
-		if (machine is not null && machine != currentMachine) { return owner.NavigateAsync(() => owner.GoToAsync("//Herdr")); }
+		if (machine is not null && machine != currentMachine)
+		{
+			if (_pendingPane is { } stale) { CancelPendingPane(stale.Owner); }
+			return owner.NavigateAsync(() => owner.GoToAsync("//Herdr"));
+		}
 		string expectedMachine = machine ?? currentMachine;
 		if (Herdr.State == Remote.SessionState.Connected) { return OpenNotificationPaneAsync(owner, paneId, expectedMachine); }
 		if (_pendingPane is null) { Herdr.StateChanged += OpenPendingPane; }

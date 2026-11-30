@@ -20,8 +20,9 @@ internal sealed class AgentList
 	// Detail holds agent detail, group count, 1-based pane index, tab number, agent sort, or "more" for a space menu.
 	// Agent selects AgentTerminal.Mark or Arrange.TabMark; null means a tab has no program mark. Time is status duration.
 	// Color is the space's document position, or -1 for ungrouped Mac terminals. Selected applies the Sel background.
-	// Space and Tab identify the tab's long-press menu. Extra holds its address or map tree key and live terminals,
-	// so layout changes redraw it; "menu" enables a space's long-press menu. Open exposes a space's tabs.
+	// Space distinguishes pending panes from Mac panes and, with Tab, identifies the tab's long-press menu.
+	// Extra holds the tab's map tree key and live terminals so layout changes redraw it.
+	// "menu" enables a space's long-press menu. Open exposes a space's tabs.
 	private sealed record Row(RowKind Kind, string Key, string Title, string Status = "", string Detail = "", string? Agent = null, string Time = "", int Color = -1, bool Selected = false,
 		string Space = "", string Tab = "", string Extra = "", bool Open = false,
 		bool Split = false, int Depth = 0, string? Parent = null, bool Shortcut = false);
@@ -50,6 +51,7 @@ internal sealed class AgentList
 	private readonly KeyedRows<Row> _spaceRows;
 	private readonly KeyedRows<Row> _agentRows;
 	private int _indexDigits = 1;
+	private int _addressLength;
 
 	public AgentList()
 	{
@@ -57,7 +59,12 @@ internal sealed class AgentList
 		_agentRows = new KeyedRows<Row>(Agents, Identity, BuildRow, (view, row) => ((RowView)view).Rebind(row), Detached);
 	}
 
-	private static (string Kind, string Key) Identity(Row row) => (row.Shortcut ? "AgentPin" : row.Kind.ToString(), row.Key);
+	private static (string Kind, string Key) Identity(Row row) => (row switch
+	{
+		{ Shortcut: true } => "AgentPin",
+		{ Kind: RowKind.Pane, Space.Length: > 0 } => "PendingPane",
+		_ => row.Kind.ToString(),
+	}, row.Key);
 
 	private void Detached(View view)
 	{
@@ -170,6 +177,7 @@ internal sealed class AgentList
 		List<AgentSpace>? spaces = App.Herdr.State == SessionState.Connected ? App.Herdr.Agents.Arranged : null;
 		List<Row> rows = [];
 		int digits = 1;
+		int addressLength = 0;
 		string Index(int value)
 		{
 			string text = value.ToString(CultureInfo.CurrentCulture);
@@ -192,21 +200,13 @@ internal sealed class AgentList
 				foreach (AgentTab tab in space.Tabs)
 				{
 					bool splitTab = tab.Terminals.Count > 1;
-					if (tab.Root is null && !splitTab)
-					{
-						// A pending tab: its terminals as pane rows, numbered by their place in the space.
-						rows.AddRange(tab.Terminals.Select(terminal => new Row(RowKind.Pane, terminal.Address, terminal.Name,
-							Detail: Index(space.Terminals.FindIndex(t => t.Address == terminal.Address) + 1))));
-						continue;
-					}
-					string? map = tab.Root is { } root && (splitTab || LayoutMap.Pieces(root) > 1)
-						? $"map\n{tab.Key}\n{string.Join(",", tab.Terminals.Select(t => t.Address))}" : null;
-					string index = Index(tab.Number);
+					bool pendingPane = tab.Root is null && !splitTab;
+					string map = tab.Root is { } root && (splitTab || LayoutMap.Pieces(root) > 1) ? $"{tab.Key}\n{string.Join(",", tab.Terminals.Select(t => t.Address))}" : "";
+					string index = tab.Number.ToString(CultureInfo.CurrentCulture);
 					foreach (AgentTerminal terminal in tab.Terminals)
 					{
-						rows.Add(new Row(RowKind.Tab, terminal.Address, splitTab ? terminal.Name : Arrange.TabName(tab), Detail: index,
-							Agent: splitTab ? terminal.Mark : Arrange.TabMark(tab), Space: space.Id, Tab: tab.Id, Extra: map ?? terminal.Address, Split: splitTab));
-						index = "";
+						addressLength = Math.Max(addressLength, terminal.Address.Length);
+						rows.Add(pendingPane ? new Row(RowKind.Pane, terminal.Address, terminal.Name, Detail: index, Space: space.Id) : new Row(RowKind.Tab, terminal.Address, splitTab ? terminal.Name : Arrange.TabName(tab), Detail: index, Agent: splitTab ? terminal.Mark : Arrange.TabMark(tab), Space: space.Id, Tab: tab.Id, Extra: map, Split: splitTab));
 					}
 				}
 				if (space.Id.Length > 0) { rows.Add(new Row(RowKind.Actions, space.Id, space.Name, Detail: Arrange.HasSpaceMenu(space) ? "more" : "")); }
@@ -268,8 +268,10 @@ internal sealed class AgentList
 			}
 		}
 		if (_rows is not null && rows.SequenceEqual(_rows) && _language == i18n.defaultLanguageCode) { return; }
-		bool repad = digits != _indexDigits;
+		bool repadIndex = digits != _indexDigits;
+		bool repadAddress = addressLength != _addressLength;
 		_indexDigits = digits;
+		_addressLength = addressLength;
 		_rows = rows;
 		// A language change invalidates every row's labels.
 		if (_language != i18n.defaultLanguageCode)
@@ -283,12 +285,20 @@ internal sealed class AgentList
 		if (split == 0) { split = rows.Count; }
 		_spaceRows.Show(rows.GetRange(0, split));
 		_agentRows.Show(rows.GetRange(split, rows.Count - split));
-		if (repad)
+		if (repadIndex || repadAddress)
 		{
-			// GeistMono has no figure space; its regular space has the same advance as every digit.
+			// The first child is the padded label in either layout; the fixed-width font lets Auto size the column.
 			foreach (RowView row in Spaces.Children.OfType<RowView>())
 			{
-				if (row.Row.Kind is RowKind.Pane or RowKind.Tab) { ((Label)row.Children[0]).Text = row.Row.Detail.PadLeft(_indexDigits); }
+				if (repadIndex && row.Row is { Kind: RowKind.Pane, Space.Length: 0 })
+				{
+					((Label)row.Children[0]).Text = row.Row.Detail.PadLeft(_indexDigits);
+				}
+				else if (repadAddress && row.Row is { Kind: RowKind.Pane or RowKind.Tab, Space.Length: > 0 })
+				{
+					Label address = (Label)row.Children[0];
+					if (address.Text.Length != _addressLength) { address.Text = row.Row.Key.PadRight(_addressLength); }
+				}
 			}
 		}
 		// Restart retained working spinners after Stop; status changes and removed rows already discard their spinners.
@@ -327,6 +337,11 @@ internal sealed class AgentList
 			Update?.Invoke(previous, row);
 		}
 	}
+
+	private Label SpaceAddress(Row row) => new()
+	{
+		Style = App.Res<Style>("Row.PaneAddr"), Text = row.Key.PadRight(_addressLength), HorizontalTextAlignment = TextAlignment.Start,
+	};
 
 	private View BuildRow(Row row)
 	{
@@ -431,7 +446,14 @@ internal sealed class AgentList
 		}
 
 		RowView grid = view;
-		grid.Style = App.Res<Style>(row.Kind switch { RowKind.Pane => "Row.Pane", RowKind.Tab => "Row.Tab", RowKind.Space => Compact ? "Row.SpaceCompact" : "Row.Space", _ => Compact ? "Row.AgentCompact" : "Row.Agent" });
+		bool pending = row is { Kind: RowKind.Pane, Space.Length: > 0 };
+		grid.Style = App.Res<Style>(row.Kind switch
+		{
+			RowKind.Pane when !pending => "Row.Pane",
+			RowKind.Pane or RowKind.Tab => "Row.Tab",
+			RowKind.Space => Compact ? "Row.SpaceCompact" : "Row.Space",
+			_ => Compact ? "Row.AgentCompact" : "Row.Agent",
+		});
 		if (row.Kind == RowKind.Space)
 		{
 			// The Mac's own terminals are in no herdr-app space: an outlined tile with the Mac glyph and the connected dot at its corner
@@ -478,54 +500,73 @@ internal sealed class AgentList
 		}
 		if (row.Kind == RowKind.Pane)
 		{
-			// Pane index, name, and address; status marks appear in Agents instead.
-			Label index = new() { Style = App.Res<Style>("Row.PaneIndex"), Text = row.Detail.PadLeft(_indexDigits), HorizontalTextAlignment = TextAlignment.End };
-			Label name = new() { Style = App.Res<Style>("Row.PaneName"), Text = row.Title };
+			Label index = new()
+			{
+				Style = App.Res<Style>("Row.PaneIndex"),
+				Text = pending ? row.Detail : row.Detail.PadLeft(_indexDigits),
+				HorizontalTextAlignment = pending ? TextAlignment.Center : TextAlignment.End,
+			};
+			Label name = new() { Style = App.Res<Style>(pending ? "Row.TabName" : "Row.PaneName"), Text = row.Title };
+			if (pending)
+			{
+				// Reserve the mark column even when a tab is still pending.
+				grid.Add(SpaceAddress(row), 3);
+				AutomationProperties.SetExcludedWithChildren(index, true);
+				SemanticProperties.SetDescription(grid, $"{row.Title}, {row.Key}");
+			}
 			grid.Add(index);
-			grid.Add(name, 1);
-			grid.Add(new Label { Style = App.Res<Style>("Row.PaneAddr"), Text = row.Key }, 2);
+			grid.Add(name, pending ? 2 : 1);
+			if (!pending) { grid.Add(new Label { Style = App.Res<Style>("Row.PaneAddr"), Text = row.Key }, 2); }
 			TapGestureRecognizer tap = new();
 			tap.Tapped += (_, _) => { if (view.Live) { Opened?.Invoke(view.Row.Key); } };
 			grid.GestureRecognizers.Add(tap);
 			view.Update = (old, next) =>
 			{
-				if (old.Detail != next.Detail) { index.Text = next.Detail.PadLeft(_indexDigits); }
-				if (old.Title != next.Title) { name.Text = next.Title; }
+				if (old.Detail != next.Detail) { index.Text = pending ? next.Detail : next.Detail.PadLeft(_indexDigits); }
+				if (old.Title != next.Title)
+				{
+					name.Text = next.Title;
+					if (pending) { SemanticProperties.SetDescription(grid, $"{next.Title}, {next.Key}"); }
+				}
 			};
 			return grid;
 		}
 		if (row.Kind == RowKind.Tab)
 		{
-			// Keep the tab's input target while its address, program mark or miniature layout changes.
-			Label index = new() { Style = App.Res<Style>("Row.PaneIndex"), Text = row.Detail.PadLeft(_indexDigits), HorizontalTextAlignment = TextAlignment.End };
+			// Keep the tab's input target while its number, program mark or miniature layout changes.
+			Label index = new() { Style = App.Res<Style>("Row.PaneIndex"), Text = row.Detail, HorizontalTextAlignment = TextAlignment.Center };
 			ContentView mark = new() { Content = Arrange.Mark(row.Agent), InputTransparent = true };
 			Label name = new() { Style = App.Res<Style>("Row.TabName"), Text = row.Title };
-			View Map(Row value)
+			LayoutMap? Map(Row value)
 			{
-				if (value.Extra.StartsWith("map\n", StringComparison.Ordinal)
-					&& App.Herdr.Agents.Arranged.Find(space => space.Id == value.Space)?.Tabs.Find(t => t.Id == value.Tab) is { Root: { } root } tab)
+				if (value.Extra.Length > 0 && App.Herdr.Agents.Arranged.Find(space => space.Id == value.Space)?.Tabs.Find(t => t.Id == value.Tab) is { Root: { } root } tab)
 				{
 					HashSet<string> live = [.. tab.Terminals.Select(t => t.Address)];
-					if (!value.Split) { return new LayoutMap(root, live, null); }
 					List<LayoutCell> cells = HerdrLayout.MapForPane(root, value.Key);
-					if (cells.Exists(cell => cell.Terminal == value.Key)) { return new LayoutMap(cells, live, value.Key); }
+					if (!value.Split || cells.Exists(cell => cell.Terminal == value.Key)) { return new LayoutMap(cells, live, value.Key); }
 				}
-				return new Label { Style = App.Res<Style>("Row.PaneAddr"), Text = value.Key };
+				return null;
 			}
-			static string SpokenTab(Row value) => value.Detail.Length > 0 ? $"{value.Detail} {value.Title}" : value.Title;
-			ContentView map = new() { Content = Map(row), InputTransparent = true };
+			static string SpokenTab(Row value) => $"{value.Title}, {value.Key}";
+			ContentView map = new() { Content = Map(row), HorizontalOptions = LayoutOptions.Center, InputTransparent = true };
+			index.IsVisible = map.Content is null;
+			grid.Add(SpaceAddress(row), 3);
 			grid.Add(index);
+			grid.Add(map);
 			grid.Add(mark, 1);
 			grid.Add(name, 2);
-			grid.Add(map, 3);
 			Button button = HoldTap.Add(grid, SpokenTab(row), () => { if (view.Live) { Opened?.Invoke(view.Row.Key); } }, () => { if (view.Live) { Asked?.Invoke(new ArrangeAsk(AskKind.Tab, view.Row.Space, view.Row.Tab)); } });
 			view.Update = (old, next) =>
 			{
-				if (old.Detail != next.Detail) { index.Text = next.Detail.PadLeft(_indexDigits); }
+				if (old.Detail != next.Detail) { index.Text = next.Detail; }
 				if (old.Title != next.Title) { name.Text = next.Title; }
 				if (old.Agent != next.Agent) { mark.Content = Arrange.Mark(next.Agent); }
-				if (old.Extra != next.Extra || old.Split != next.Split || old.Space != next.Space || old.Tab != next.Tab) { map.Content = Map(next); }
-				if (old.Detail != next.Detail || old.Title != next.Title) { SemanticProperties.SetDescription(button, SpokenTab(next)); }
+				if (old.Extra != next.Extra || old.Split != next.Split || old.Space != next.Space || old.Tab != next.Tab)
+				{
+					map.Content = Map(next);
+					index.IsVisible = map.Content is null;
+				}
+				if (old.Title != next.Title) { SemanticProperties.SetDescription(button, SpokenTab(next)); }
 			};
 			return grid;
 		}

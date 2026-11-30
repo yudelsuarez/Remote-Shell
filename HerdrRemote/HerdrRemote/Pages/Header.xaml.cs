@@ -40,6 +40,8 @@ public partial class Header : ContentView
 
 	public bool ChromeVisible { set => Chrome.IsVisible = value; }
 
+	internal double PaneChromeHeight => Chrome.RowDefinitions[0].Height.Value;
+
 	public string TitleText { set => Lbl_Title.Text = value; }
 
 	// A title in parts (the viewer's "Image" + " 1 of 1").

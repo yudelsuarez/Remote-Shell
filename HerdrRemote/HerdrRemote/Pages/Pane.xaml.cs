@@ -67,6 +67,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 	private readonly IDispatcherTimer _sideRefresh;
 	private bool _leaving;
 	private bool _keyboardUp;
+	private (double Height, double FullHeight)? _viewportSize;
 #if ANDROID
 	private Android.Views.View? _imeRoot;
 	private Android.Views.ViewTreeObserver? _imeObserver;
@@ -124,6 +125,27 @@ public partial class Pane : ContentPage, IQueryAttributable
 		_sideList.Searched += () => _ = App.GoToAsync("SearchAll");
 		_sideList.Asked += ask => _ = HerdrRemote.Pages.Arrange.AskAsync(ArrangeHere(), ask);
 		TerminalLayer.SizeChanged += (_, _) => Draft.FitActions(TerminalLayer.Width, TerminalLayer.Height);
+		OverlayScroll.SizeChanged += (_, _) => UpdateViewport();
+		double fullHeight = 0;
+		Viewport.CanvasHeight = width =>
+		{
+			// The safe window is independent of keyboard insets and focused-field scrolling.
+			double available = UnoccludedWindow(true).Height;
+			if (available <= 0) { return fullHeight = 0; }
+			double bar = Bar.Measure(width, double.PositiveInfinity).Height;
+			return fullHeight = Math.Max(0, available - Header.PaneChromeHeight - bar);
+		};
+		Viewport.Arranged += height =>
+		{
+			if (!double.IsFinite(fullHeight) || fullHeight <= 0 || !double.IsFinite(height) || height < 0) { return; }
+			if (_viewportSize is { } previous && Math.Abs(height - previous.Height) < 0.5 && Math.Abs(fullHeight - previous.FullHeight) < 0.5) { return; }
+			_viewportSize = (height, fullHeight);
+			UpdateViewport();
+		};
+		Root.SizeChanged += (_, _) => Viewport.InvalidateMeasure();
+		Root.HandlerChanged += (_, _) => Viewport.InvalidateMeasure();
+		HookViewportFocus(Finder);
+		HookViewportFocus(Draft);
 		Screen.Ready += OpenStream;
 		Screen.Unusable += Screen_Unusable;
 		// The phone's grid is the terminal's.
@@ -176,7 +198,11 @@ public partial class Pane : ContentPage, IQueryAttributable
 			{
 				_refind = null;
 				long lease = _lease;
-				Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(600), () => { if (_finding && lease == _lease && Finder.Text == query) { Screen.Find(query); } });
+				long opening = _findOpening;
+				Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(600), () =>
+				{
+					if (_finding && lease == _lease && opening == _findOpening && Finder.Text == query) { Screen.Find(query, true); }
+				});
 			}
 		};
 		Screen.ScrolledChanged += () => Bar.ScrolledBack = Screen.ScrolledBack;
@@ -184,11 +210,11 @@ public partial class Pane : ContentPage, IQueryAttributable
 		Screen.ImageTapped += Screen_ImageTapped;
 		// Ctrl+L, the redraw key of full-screen programs: a full redraw sends the program's images again (measured with Claude Code).
 		// The page asks for it only on the alternate screen (on a shell Ctrl+L clears the screen).
-		Screen.ImageReloadRequested += () => Send([0x0C]);
+		Screen.ImageReloadRequested += () => Send([0x0C], false);
 		// Wheel steps for a program on its alternate screen (no scrollback there): sent only while it has mouse reporting on.
 		Screen.Wheeled += (direction, steps, column, row) =>
 		{
-			if (TerminalInput.Mouse(direction == "up" ? 64 : 65, steps, column, row, Screen.Modes) is { } wheel) { Send(wheel); }
+			if (TerminalInput.Mouse(direction == "up" ? 64 : 65, steps, column, row, Screen.Modes) is { } wheel) { Send(wheel, false); }
 		};
 		Strip.PaneTapped += paneId =>
 		{
@@ -229,11 +255,15 @@ public partial class Pane : ContentPage, IQueryAttributable
 		Screen.RowClicked += (column, row) =>
 		{
 			if (OwnReading) { return; }
-			if (TerminalInput.Mouse(0, 1, column, row, Screen.Modes) is { } click) { Input.ResetComposition(); Send(click); }
+			if (TerminalInput.Mouse(0, 1, column, row, Screen.Modes) is { } click) { Input.ResetComposition(); Send(click, false); }
 		};
 		Bar.KeyboardTapped += Bar_KeyboardTapped;
 		InitDictation();
-		Finder.Searched += Screen.Find;
+		Finder.Searched += text =>
+		{
+			_findOpening++;
+			Screen.Find(text);
+		};
 		Finder.Stepped += Screen.FindStep;
 		Finder.Closed += CloseFind;
 		Screen.Found += Finder.ShowFound;
@@ -248,8 +278,9 @@ public partial class Pane : ContentPage, IQueryAttributable
 #if IOS
 		Input.ActiveChanged += active =>
 		{
-			_keyboardUp = active;
-			ApplyLayout();
+			if (_keyboardUp != active) { _keyboardUp = active; ApplyLayout(); }
+			Viewport.InvalidateMeasure();
+			UpdateViewport();
 		};
 		Input.PasteRequested += () =>
 		{
@@ -320,6 +351,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 		_lease = lease; // Invalidate continuations before any cancellation/event callback can run.
 		bool wasActive = _leaseActive;
 		_leaseActive = false;
+		_findOpening++;
 		if (wasActive) { App.Herdr.Agents.Look(null); }
 		UnsubscribeVisible();
 		CloseStream();
@@ -856,14 +888,16 @@ public partial class Pane : ContentPage, IQueryAttributable
 	}
 
 	// Route all program input here; user input first reclaims the phone's terminal size through ClaimSize.
-	private bool Send(byte[] bytes)
+	private bool Send(byte[] bytes, bool returnToBottom = true)
 	{
 		if (_leaving || !Current(Origin)) { return false; }
 		ClaimSize();
-		return _terminal?.Input(bytes) == true;
+		bool sent = _terminal?.Input(bytes) == true;
+		if (sent && returnToBottom) { UpdateViewport(true, true); }
+		return sent;
 	}
 
-	// On keys, typing, paste, terminal taps, or the keyboard button, reclaim the phone's grid if another viewer
+	// On keys, typing, paste, or terminal taps, reclaim the phone's grid if another viewer
 	// has changed the terminal size. Never claim in response to size events, which would make viewers compete.
 	private void ClaimSize()
 	{
@@ -1009,6 +1043,46 @@ public partial class Pane : ContentPage, IQueryAttributable
 		_sideList.Show();
 	}
 
+	private void UpdateViewport(bool follow = false, bool force = false)
+	{
+		if (_viewportSize is not { } size) { return; }
+		bool clipped = size.Height < size.FullHeight - 0.5;
+		if (force && !clipped) { return; }
+		// The opaque native overlay is a sibling of the retained WebView, not part of its transformed content.
+		double top = Math.Clamp(OverlayScroll.Height, 0, size.Height);
+		Screen.SetViewport(size.Height, follow && clipped, force, top, size.FullHeight);
+	}
+
+	private void HookViewportFocus(IVisualTreeElement element)
+	{
+		if (element is InputView input)
+		{
+			input.Focused += (_, _) => UpdateViewport(false);
+			input.Unfocused += (_, _) => UpdateViewport();
+		}
+		foreach (IVisualTreeElement child in element.GetVisualChildren()) { HookViewportFocus(child); }
+	}
+
+	private Size UnoccludedWindow(bool safeArea)
+	{
+#if ANDROID
+		if (Window?.Handler?.PlatformView is Android.App.Activity activity && activity.WindowManager?.CurrentWindowMetrics is { } metrics)
+		{
+			double density = activity.Resources?.DisplayMetrics?.Density ?? 1;
+			if (!safeArea) { return new Size(metrics.Bounds.Width() / density, metrics.Bounds.Height() / density); }
+			var bars = metrics.WindowInsets.GetInsetsIgnoringVisibility(Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout());
+			return new Size((metrics.Bounds.Width() - bars.Left - bars.Right) / density, (metrics.Bounds.Height() - bars.Top - bars.Bottom) / density);
+		}
+#elif IOS
+		if (Window?.Handler?.PlatformView is UIKit.UIWindow window)
+		{
+			if (!safeArea) { return new Size(window.Bounds.Width, window.Bounds.Height); }
+			return new Size(window.Bounds.Width - window.SafeAreaInsets.Left - window.SafeAreaInsets.Right, window.Bounds.Height - window.SafeAreaInsets.Top - window.SafeAreaInsets.Bottom);
+		}
+#endif
+		return Size.Zero;
+	}
+
 	// Both orientations: header, terminal, tray. While typing the header stays in portrait and goes in landscape,
 	// where the keyboard leaves room for the key bar and a few rows only (the key bar's keyboard key brings the header and its back again).
 	private void ApplyLayout()
@@ -1035,6 +1109,8 @@ public partial class Pane : ContentPage, IQueryAttributable
 	{
 		base.OnSizeAllocated(width, height);
 		if (width <= 0) { return; }
+		Size unoccluded = UnoccludedWindow(false);
+		if (unoccluded.Width > 0 && unoccluded.Height > 0) { (width, height) = (unoccluded.Width, unoccluded.Height); }
 		bool wide = width >= 600 && height >= 600;
 		bool wideChanged = wide != _wide;
 		if (wideChanged)
@@ -1064,6 +1140,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 	// Open a focused, empty Find bar from the pane sheet's Find or the pane menu's Find in terminal.
 	internal void OpenFind()
 	{
+		_findOpening++;
 		_finding = true;
 		ApplyLayout();
 		Finder.Start();
@@ -1081,12 +1158,14 @@ public partial class Pane : ContentPage, IQueryAttributable
 	}
 
 	private string? _refind;
+	private long _findOpening;
 	private bool _retained;
 
 	private void ApplyOpenFind()
 	{
 		if (_openFind is not { } query) { return; }
 		_openFind = null;
+		_findOpening++;
 		_finding = true;
 		ApplyLayout();
 		Finder.Show(query);
@@ -1099,6 +1178,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 	{
 		if (!_finding) { return; }
 		_finding = false;
+		_findOpening++;
 		_refind = null;
 		if (Finder.IsFieldFocused) { _ = HideKeyboardAsync(); }
 		Screen.FindClose();
@@ -1123,16 +1203,17 @@ public partial class Pane : ContentPage, IQueryAttributable
 		}
 	}
 
-	// Toggle the soft keyboard.
+	// The soft keyboard is local, even when another viewer controls the terminal size.
 	private async void Bar_KeyboardTapped()
 	{
-		ClaimSize();
+		if (!Current(Origin) || !App.Herdr.Agents.Foreground || Screen.Held) { return; }
 		if (_keyboardUp)
 		{
 			await HideKeyboardAsync();
 			return;
 		}
 		Input.Open();
+		UpdateViewport(true, true);
 	}
 
 	private void Screen_Pinched(bool ended, int size)
@@ -1157,9 +1238,8 @@ public partial class Pane : ContentPage, IQueryAttributable
 				var insets = AndroidX.Core.View.ViewCompat.GetRootWindowInsets(root);
 				if (insets is null) { return; }
 				bool shown = insets.IsVisible(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
-				if (_keyboardUp == shown) { return; }
-				_keyboardUp = shown;
-				ApplyLayout();
+				if (_keyboardUp != shown) { _keyboardUp = shown; ApplyLayout(); }
+				UpdateViewport();
 			};
 			root.ViewAttachedToWindow += ImeRoot_Attached;
 			root.ViewDetachedFromWindow += ImeRoot_Detached;
@@ -1411,7 +1491,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 	{
 		if (!_readingVisible || !_onScreen || !_leaseActive) { return; }
 		Bar.Reading = _reader.IsReading || _acquisition is { IsCancellationRequested: false };
-		if (!OwnReading)
+		if (!OwnReading || !_reader.PlaybackReady)
 		{
 			if (Screen.ReadingId != 0) { Screen.SetReading(false); }
 			if (_markShown && !_reader.IsReading && !_reader.CanContinue) { Screen.ClearMark(); _markShown = false; }
@@ -1422,12 +1502,12 @@ public partial class Pane : ContentPage, IQueryAttributable
 			_presentationGeneration = _reader.Generation;
 			_markShown = true;
 		}
-		if (!_reader.IsPreview && _reader.TakeError() is { } error) { _ = ShowMessageAsync(Origin, "Read", error); }
+		if (!_reader.IsPreview && (!_reader.IsReading || _reader.PlaybackReady) && _reader.TakeError() is { } error) { _ = ShowMessageAsync(Origin, "Read", error); }
 	}
 
 	private void Reader_StateChanged(int seq, string state)
 	{
-		if (_readingVisible && _onScreen && _leaseActive && OwnReading && Screen.ReadingId != 0) { Screen.ShowReadState(seq, state); }
+		if (_readingVisible && _onScreen && _leaseActive && OwnReading && _reader.PlaybackReady && Screen.ReadingId != 0) { Screen.ShowReadState(seq, state, _reader.MarkHistory(seq)); }
 	}
 
 	// The key bar's Read: the given text, else the pane's whole text, as a finite read (no marks on the page).

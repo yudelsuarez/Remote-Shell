@@ -66,7 +66,16 @@ public sealed partial class TerminalView : HybridWebView
 	internal event Action? Unusable;
 	internal Func<bool>? HostReady { get; set; }
 	internal void HostLayoutChanged() => CheckSettled();
-	internal void ActivateLease() => _leaseActive = true;
+	internal void ActivateLease()
+	{
+		_leaseActive = true;
+		PanBottom();
+	}
+
+	private void PanBottom()
+	{
+		if (IsReady && _leaseActive && !_held) { Post("panbottom", writer => writer.WriteString("lease", _lease)); }
+	}
 
 	public TerminalView()
 	{
@@ -137,7 +146,31 @@ public sealed partial class TerminalView : HybridWebView
 
 	public event Action? Ready;
 
-	// fit() gave a different grid (the page fits again on its own resize: keyboard up or down, rotation, the strip collapsing).
+	private (double Height, double FullHeight, double Top)? _viewport;
+
+	internal void SetViewport(double height, bool follow, bool force = false, double top = 0, double? fullHeight = null)
+	{
+		double full = fullHeight ?? Height;
+		if (!double.IsFinite(height) || height < 0 || !double.IsFinite(top) || top < 0 || !double.IsFinite(full) || full <= 0) { return; }
+		var next = (Height: Math.Min(height, full), FullHeight: full, Top: Math.Min(top, Math.Min(height, full)));
+		if (!force && !follow && _viewport == next) { return; }
+		_viewport = next;
+		if (IsReady) { SendViewport(follow); }
+	}
+
+	private void SendViewport(bool follow = false)
+	{
+		if (_viewport is not { } viewport) { return; }
+		Post("viewport", writer =>
+		{
+			writer.WriteNumber("height", viewport.Height);
+			writer.WriteNumber("fullHeight", viewport.FullHeight);
+			writer.WriteBoolean("follow", follow);
+			writer.WriteNumber("top", viewport.Top);
+		});
+	}
+
+	// fit() gave a different grid (the page fits again on its own resize: rotation, the strip collapsing; the keyboard only moves the view).
 	public event Action<int, int>? GridChanged;
 
 	// The pinch ended at a new font size.
@@ -229,7 +262,13 @@ public sealed partial class TerminalView : HybridWebView
 	// Find performs a case-insensitive literal search across retained lines, selects the newest match,
 	// and marks every match in Work. Empty text removes the marks. FindStep wraps: -1 selects an older match,
 	// +1 a newer one. FindClose clears search and marks without changing reading marks or selection.
-	public void Find(string text) => Post("find", writer => writer.WriteString("text", text));
+	public void Find(string text) => Find(text, false);
+
+	internal void Find(string text, bool retry) => Post("find", writer =>
+	{
+		writer.WriteString("text", text);
+		if (retry) { writer.WriteBoolean("retry", true); }
+	});
 
 	public void FindStep(int direction) => Post("findstep", writer => writer.WriteNumber("direction", direction < 0 ? -1 : 1));
 
@@ -393,7 +432,7 @@ public sealed partial class TerminalView : HybridWebView
 		_imageReloadable = null;
 		ScrolledBack = false;
 		ScrolledChanged?.Invoke();
-		if (IsReady) { SendReset(_freshResetPending); _freshResetPending = false; }
+		if (IsReady) { SendReset(_freshResetPending); _freshResetPending = false; SendViewport(); }
 	}
 
 	private void SendReset(bool fresh) => Post("reset", writer =>
@@ -490,13 +529,19 @@ public sealed partial class TerminalView : HybridWebView
 	}
 
 	// The sentence being read (its sequence number) and its state: "waiting", "playing", "paused" or "listening".
-	public void ShowReadState(int seq, string state)
+	public void ShowReadState(int seq, string state, int[]? history)
 	{
 		Post("readstate", writer =>
 		{
 			writer.WriteNumber("id", ReadingId);
 			writer.WriteNumber("seq", seq);
 			writer.WriteString("state", state);
+			if (history is not null)
+			{
+				writer.WriteStartArray("history");
+				foreach (int ordinal in history) { writer.WriteNumberValue(ordinal); }
+				writer.WriteEndArray();
+			}
 		});
 	}
 
@@ -517,7 +562,7 @@ public sealed partial class TerminalView : HybridWebView
 				foreach (Batch batch in _inFlight) { batch.Posted = now; }
 			}
 			ArmWatchdog();
-			if (!value) { Pump(); }
+			if (!value) { PanBottom(); Pump(); }
 		}
 	}
 
@@ -670,6 +715,7 @@ public sealed partial class TerminalView : HybridWebView
 		SendRawMessage(Encoding.UTF8.GetString(buffer.WrittenSpan));
 	}
 
+
 	// Whether a page message names the reading presented now.
 	private bool ReadingMatches(JsonElement root)
 		=> root.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out int value) && value == ReadingId;
@@ -708,6 +754,8 @@ public sealed partial class TerminalView : HybridWebView
 				_documentReady = true;
 				if (_freshResetPending) { SendReset(true); _freshResetPending = false; }
 				Post("reading", writer => { writer.WriteBoolean("active", ReadingId != 0); writer.WriteNumber("id", ReadingId); });
+				SendViewport();
+				PanBottom();
 				Opacity = _awaitingPaint ? 0 : 1;
 				Ready?.Invoke();
 				Pump();

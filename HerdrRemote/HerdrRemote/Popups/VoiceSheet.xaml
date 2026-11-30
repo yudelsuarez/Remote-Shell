@@ -1,96 +1,174 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" xmlns:local="clr-namespace:Popups" xmlns:pages="clr-namespace:HerdrRemote.Pages" x:Class="Popups.VoiceSheet" SizeChanged="Sheet_SizeChanged">
-    <Grid x:Name="Body" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*,Auto">
-        <Grid x:Name="SheetHead" Grid.ColumnSpan="2" Style="{StaticResource Sht.Head}">
-            <Label x:Name="Lbl_Title" Style="{StaticResource Sht.Title}"/>
-            <Button x:Name="Btn_Done" Grid.Column="1" Style="{StaticResource Sht.Action}" MinimumHeightRequest="48" Clicked="Done_Clicked"/>
+    <!-- Head, reading bar, provider card, the one field, list bar, list (takes the room left), footer with Use.
+         The second column only holds the head on short screens, next to the field. -->
+    <Grid x:Name="Body" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnDefinitions="*,Auto">
+        <Grid x:Name="SheetHead" Grid.ColumnSpan="2" Style="{StaticResource Sht.Head}" ColumnDefinitions="Auto,*,Auto,Auto">
+            <Button x:Name="Btn_Back" Style="{StaticResource List.Back}" Text="&#xE908;" IsVisible="False" Clicked="Back_Clicked"/>
+            <Label x:Name="Lbl_Title" Grid.Column="1" Style="{StaticResource Sht.Title}"/>
+            <Button x:Name="Btn_KeyboardDown" Grid.Column="2" Text="&#xE94D;" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent"
+                    HeightRequest="44" Margin="0,0,4,0" VerticalOptions="Center" IsVisible="False" Clicked="LowerKeyboard_Requested"/>
+            <Button x:Name="Btn_Done" Grid.Column="3" Style="{StaticResource Sht.Action}" MinimumHeightRequest="48" Clicked="Done_Clicked"/>
         </Grid>
         <Grid x:Name="ReadingSlot" Grid.Row="1" Grid.ColumnSpan="2">
             <pages:ReadingBar x:Name="Reading"/>
         </Grid>
         <Border x:Name="ProviderCard" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource Lst}" Margin="{StaticResource Gutter}">
             <VerticalStackLayout Spacing="0">
-            <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,Auto,16">
-                <Grid.GestureRecognizers><TapGestureRecognizer Tapped="Provider_Tapped"/></Grid.GestureRecognizers>
-                <Label x:Name="Lbl_Mark" Style="{StaticResource Lst.Glyph}" AutomationProperties.IsInAccessibleTree="False"/>
-                <Label x:Name="Lbl_Provider" Grid.Column="1" Style="{StaticResource Lst.Title}" VerticalOptions="Center"/>
-                <Label x:Name="Lbl_ProviderName" Grid.Column="2" Style="{StaticResource Lst.Value}"/>
-                <Label Grid.Column="3" Style="{StaticResource Lst.Chev}" Text="&#xE907;"/>
-            </Grid>
-            <Grid x:Name="SetUpRow" RowDefinitions="Auto,Auto" IsVisible="False">
-                <BoxView Style="{StaticResource Lst.Divider}"/>
-                <Button x:Name="Btn_SetUp" Grid.Row="1" Style="{StaticResource Btn.Text}" MinimumHeightRequest="50" Clicked="SetUp_Clicked"/>
-            </Grid>
-            <BoxView Style="{StaticResource Lst.Divider}"/>
-            <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,Auto,16">
-                <Label Style="{StaticResource Lst.Glyph}" Text="&#xE924;" AutomationProperties.IsInAccessibleTree="False"/>
-                <Label x:Name="Lbl_Sample" Grid.Column="1" Style="{StaticResource Lst.Title}" VerticalOptions="Center"/>
-                <Picker x:Name="Pk_Sample" Grid.Column="2" MinimumWidthRequest="64" MinimumHeightRequest="50" BackgroundColor="Transparent" FontFamily="Geist" FontSize="14" TextColor="{AppThemeBinding Light={StaticResource Ink2}, Dark={StaticResource Ink2Dark}}" SelectedIndexChanged="Sample_Changed"/>
-                <Label Grid.Column="3" Style="{StaticResource Lst.Chev}" Text="&#xE907;" InputTransparent="True"/>
-            </Grid>
+                <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,Auto,16">
+                    <Grid.GestureRecognizers><TapGestureRecognizer Tapped="Provider_Tapped"/></Grid.GestureRecognizers>
+                    <Label x:Name="Lbl_Mark" Style="{StaticResource Lst.Glyph}" AutomationProperties.IsInAccessibleTree="False"/>
+                    <Label x:Name="Lbl_Provider" Grid.Column="1" Style="{StaticResource Lst.Title}" VerticalOptions="Center"/>
+                    <Label x:Name="Lbl_ProviderName" Grid.Column="2" Style="{StaticResource Lst.Value}"/>
+                    <Label Grid.Column="3" Style="{StaticResource Lst.Chev}" Text="&#xE907;"/>
+                </Grid>
+                <VerticalStackLayout x:Name="AccessRow" Spacing="0" IsVisible="False">
+                    <BoxView Style="{StaticResource Lst.Divider}"/>
+                    <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,Auto,16">
+                        <Grid.GestureRecognizers><TapGestureRecognizer Tapped="Access_Tapped"/></Grid.GestureRecognizers>
+                        <Label Style="{StaticResource Lst.Glyph}" Text="&#xE923;" AutomationProperties.IsInAccessibleTree="False"/>
+                        <Label x:Name="Lbl_Access" Grid.Column="1" Style="{StaticResource Lst.Title}" VerticalOptions="Center"/>
+                        <Label x:Name="Lbl_AccessValue" Grid.Column="2" Style="{StaticResource Lst.Value}"/>
+                        <Label Grid.Column="3" Style="{StaticResource Lst.Chev}" Text="&#xE907;"/>
+                    </Grid>
+                </VerticalStackLayout>
             </VerticalStackLayout>
         </Border>
-        <Border x:Name="SearchRow" Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource Lst}" Margin="16,12,16,0">
-            <Grid ColumnDefinitions="20,*,44" ColumnSpacing="12" Padding="14,0,0,0" MinimumHeightRequest="46">
+        <Border x:Name="SearchRow" Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource Fld}" Padding="14,0,0,0" Margin="16,12,16,0" IsVisible="False">
+            <Border.Triggers>
+                <DataTrigger TargetType="Border" Binding="{Binding Source={x:Reference En_Search}, Path=IsFocused, x:DataType=Entry}" Value="True">
+                    <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Acc}, Dark={StaticResource AccDark}}"/>
+                </DataTrigger>
+            </Border.Triggers>
+            <Grid ColumnDefinitions="20,*,Auto,Auto" ColumnSpacing="0" MinimumHeightRequest="44">
                 <Label Style="{StaticResource Lst.Glyph}" Text="&#xE906;" AutomationProperties.IsInAccessibleTree="False"/>
-                <Entry x:Name="En_Search" Grid.Column="1" Style="{StaticResource Fld.Entry}" FontFamily="Geist" FontSize="15" TextChanged="Search_Changed" Focused="Search_FocusChanged" Unfocused="Search_FocusChanged"/>
-                <Button x:Name="Btn_Clear" Grid.Column="2" Text="&#xE91D;" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent" HeightRequest="44" Clicked="Clear_Clicked"/>
+                <Entry x:Name="En_Search" Grid.Column="1" Margin="12,0,0,0" Style="{StaticResource Fld.Entry}" FontFamily="Geist" FontSize="15"
+                       Keyboard="Plain" ReturnType="Search" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                       TextChanged="Search_Changed" Completed="LowerKeyboard_Requested" Focused="Search_FocusChanged" Unfocused="Search_FocusChanged"/>
+                <Button x:Name="Btn_Clear" Grid.Column="2" Text="&#xE91D;" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent" HeightRequest="44" IsVisible="False" Clicked="Clear_Clicked"/>
+                <Grid x:Name="LanguageChip" Grid.Column="3" ColumnDefinitions="1,Auto,Auto,Auto" ColumnSpacing="6" Padding="0,0,12,0" HeightRequest="44" IsVisible="False">
+                    <Grid.GestureRecognizers><TapGestureRecognizer Tapped="Language_Tapped"/></Grid.GestureRecognizers>
+                    <BoxView Style="{StaticResource Lst.Divider}" WidthRequest="1" HeightRequest="22" VerticalOptions="Center" Margin="0,0,6,0"/>
+                    <Label x:Name="Lbl_LanguageGlyph" Grid.Column="1" Style="{StaticResource Lst.Glyph}" FontSize="16" Text="&#xE924;" AutomationProperties.IsInAccessibleTree="False"/>
+                    <Label x:Name="Lbl_Language" Grid.Column="2" Style="{StaticResource Lst.Value}" FontSize="13" MaxLines="1" LineBreakMode="TailTruncation" MaximumWidthRequest="96"/>
+                    <Label Grid.Column="3" Style="{StaticResource Pill.Chev}" Text="&#xE909;"/>
+                </Grid>
             </Grid>
         </Border>
-        <Border x:Name="LanguageRow" Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource Lst}" Margin="16,12,16,0" IsVisible="False">
-            <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,Auto,16">
-                <Label Style="{StaticResource Lst.Glyph}" Text="&#xE924;" AutomationProperties.IsInAccessibleTree="False"/>
-                <Label x:Name="Lbl_Filter" Grid.Column="1" Style="{StaticResource Lst.Title}" VerticalOptions="Center"/>
-                <Picker x:Name="Pk_Language" Grid.Column="2" MinimumWidthRequest="64" MinimumHeightRequest="50" BackgroundColor="Transparent" FontFamily="Geist" FontSize="14" TextColor="{AppThemeBinding Light={StaticResource Ink2}, Dark={StaticResource Ink2Dark}}" SelectedIndexChanged="Language_Changed"/>
-                <Label Grid.Column="3" Style="{StaticResource Lst.Chev}" Text="&#xE907;" InputTransparent="True"/>
-            </Grid>
-        </Border>
-        <Border x:Name="ManualRow" Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource Lst}" Padding="14,0" Margin="16,12,16,0" IsVisible="False">
-            <Entry x:Name="En_Manual" Style="{StaticResource Fld.Entry}" FontFamily="Geist" TextChanged="Manual_Changed" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
-        </Border>
-        <Grid x:Name="ListCard" Grid.Row="6" Grid.ColumnSpan="2" RowDefinitions="Auto,*" Margin="{StaticResource Gutter}">
-            <Grid x:Name="ListHead" ColumnDefinitions="*,44" HeightRequest="44">
-                <Label x:Name="Lbl_Voices" Style="{StaticResource Lst.Sub}" FontFamily="Geist" FontSize="13" VerticalOptions="Center"/>
-                <Button x:Name="Btn_Refresh" Grid.Column="1" Text="&#xE912;" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent" HeightRequest="44" Clicked="Refresh_Clicked"/>
-            </Grid>
-        <Border Grid.Row="1" Style="{StaticResource Lst}" Margin="0" VerticalOptions="Fill">
-        <CollectionView x:Name="Items" Style="{StaticResource Lst.Options}" SelectionMode="Single" ItemsUpdatingScrollMode="KeepItemsInView" SelectionChanged="Item_SelectionChanged">
-            <CollectionView.ItemTemplate>
-                <DataTemplate x:DataType="local:VoiceSheet+VoiceRow">
-                    <Grid MinimumHeightRequest="64" SemanticProperties.Description="{Binding Name}" SemanticProperties.Hint="{Binding StateDescription}">
-                    <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="20,*,44" MinimumHeightRequest="64" Padding="14,0,0,0">
-                        <Label Text="{Binding ProviderGlyph}" Style="{StaticResource Lst.Glyph}" AutomationProperties.IsInAccessibleTree="False"/>
-                        <Label IsVisible="{Binding IsVoice}" Text="{Binding Mark}" Style="{StaticResource Lst.Check}" AutomationProperties.IsInAccessibleTree="False"/>
-                        <VerticalStackLayout Grid.Column="1" VerticalOptions="Center">
-                            <Label Text="{Binding Name}" Style="{StaticResource Lst.Title}" LineBreakMode="TailTruncation" MaxLines="1"/>
-                            <Label Text="{Binding Detail}" Style="{StaticResource Lst.Sub}" FontFamily="Geist" LineBreakMode="TailTruncation" MaxLines="1">
-                                <Label.Triggers>
-                                    <DataTrigger TargetType="Label" Binding="{Binding Detail.Length}" Value="0"><Setter Property="IsVisible" Value="False"/></DataTrigger>
-                                    <DataTrigger TargetType="Label" Binding="{Binding IsInUse}" Value="True"><Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Acc}, Dark={StaticResource AccDark}}"/></DataTrigger>
-                                </Label.Triggers>
-                            </Label>
-                        </VerticalStackLayout>
-                        <Button Grid.Column="2" IsVisible="{Binding IsVoice}" Text="{Binding ListenGlyph}" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent" HeightRequest="44" VerticalOptions="Center" Clicked="Listen_Clicked" SemanticProperties.Description="{Binding ActionDescription}"/>
-                    </Grid>
-                        <BoxView VerticalOptions="End" Style="{StaticResource Lst.Divider}"/>
-                    </Grid>
-                </DataTemplate>
-            </CollectionView.ItemTemplate>
-        </CollectionView>
-        </Border>
+        <Grid x:Name="ListBar" Grid.Row="4" Grid.ColumnSpan="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="0" HeightRequest="44" Margin="16,4,16,0">
+            <Label x:Name="Lbl_Voices" Style="{StaticResource Lst.Sub}" FontSize="13" VerticalOptions="Center"/>
+            <Border x:Name="ScopeSeg" Style="{StaticResource Seg}" VerticalOptions="Center" IsVisible="False">
+                <HorizontalStackLayout Style="{StaticResource Seg.Row}">
+                    <Border x:Name="Cell_Public" Style="{StaticResource Seg.CellOn}">
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="Scope_Tapped" CommandParameter="public"/></Border.GestureRecognizers>
+                        <Label x:Name="Lbl_Public" Style="{StaticResource Seg.TextOn}"/>
+                    </Border>
+                    <Border x:Name="Cell_Own" Style="{StaticResource Seg.Cell}">
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="Scope_Tapped" CommandParameter="own"/></Border.GestureRecognizers>
+                        <Label x:Name="Lbl_Own" Style="{StaticResource Seg.Text}"/>
+                    </Border>
+                </HorizontalStackLayout>
+            </Border>
+            <Button x:Name="Btn_Refresh" Grid.Column="1" Text="&#xE912;" Style="{StaticResource TrayKey.Icon}" FontSize="18" BackgroundColor="Transparent" HeightRequest="44" Clicked="Refresh_Clicked"/>
+            <Label x:Name="Lbl_SampleWord" Grid.Column="3" Style="{StaticResource Lst.Sub}" FontSize="13" VerticalOptions="Center" Margin="0,0,8,0" AutomationProperties.IsInAccessibleTree="False"/>
+            <Border x:Name="SampleSeg" Grid.Column="4" Style="{StaticResource Seg}" VerticalOptions="Center">
+                <HorizontalStackLayout Style="{StaticResource Seg.Row}">
+                    <Border x:Name="Cell_En" Style="{StaticResource Seg.CellOn}">
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="Sample_Tapped" CommandParameter="en"/></Border.GestureRecognizers>
+                        <Label x:Name="Lbl_En" Style="{StaticResource Seg.TextOn}" Text="EN"/>
+                    </Border>
+                    <Border x:Name="Cell_Es" Style="{StaticResource Seg.Cell}">
+                        <Border.GestureRecognizers><TapGestureRecognizer Tapped="Sample_Tapped" CommandParameter="es"/></Border.GestureRecognizers>
+                        <Label x:Name="Lbl_Es" Style="{StaticResource Seg.Text}" Text="ES"/>
+                    </Border>
+                </HorizontalStackLayout>
+            </Border>
         </Grid>
-        <Grid x:Name="FooterScroll" Grid.Row="7" Grid.ColumnSpan="2" RowDefinitions="Auto,Auto" RowSpacing="12" Margin="{StaticResource Gutter}">
-        <ScrollView x:Name="Notes">
-        <VerticalStackLayout Spacing="4">
-            <Label x:Name="Lbl_Note" Style="{StaticResource Sht.Foot}" Padding="0"/>
-            <Label x:Name="Lbl_Partial" Style="{StaticResource Sht.Foot}" Padding="0"/>
-            <HorizontalStackLayout>
-                <Button x:Name="Btn_More" Style="{StaticResource Btn.Outline}" Clicked="More_Clicked" IsVisible="False"/>
-                <Button x:Name="Btn_Scope" Style="{StaticResource Btn.Outline}" Clicked="Scope_Clicked" IsVisible="False"/>
-            </HorizontalStackLayout>
-        </VerticalStackLayout>
-        </ScrollView>
-            <Button x:Name="Btn_Use" Grid.Row="1" Style="{StaticResource Btn.Primary}" MinimumHeightRequest="48" Clicked="Use_Clicked"/>
-        </Grid>
+        <Border x:Name="ListCard" Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource Lst}" Margin="{StaticResource Gutter}" VerticalOptions="Fill">
+            <Grid RowDefinitions="*,Auto">
+                <CollectionView x:Name="Items" Style="{StaticResource Lst.Options}" VerticalOptions="Fill" SelectionMode="Single" ItemsUpdatingScrollMode="KeepItemsInView" SelectionChanged="Item_SelectionChanged">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="local:VoiceSheet+VoiceRow">
+                            <Grid MinimumHeightRequest="58" SemanticProperties.Description="{Binding Name}" SemanticProperties.Hint="{Binding StateDescription}">
+                                <Grid.Triggers>
+                                    <DataTrigger TargetType="Grid" Binding="{Binding IsMarked}" Value="True">
+                                        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Sel}, Dark={StaticResource SelDark}}"/>
+                                    </DataTrigger>
+                                </Grid.Triggers>
+                                <Grid ColumnDefinitions="*,Auto,44" ColumnSpacing="0" MinimumHeightRequest="58" Padding="14,0,0,0">
+                                    <VerticalStackLayout VerticalOptions="Center">
+                                        <Label Text="{Binding Name}" Style="{StaticResource Lst.Title}" LineBreakMode="TailTruncation" MaxLines="1"/>
+                                        <Label Style="{StaticResource Lst.Sub}" LineBreakMode="TailTruncation" MaxLines="1" IsVisible="{Binding HasDetail}">
+                                            <Label.FormattedText>
+                                                <FormattedString>
+                                                    <Span Style="{StaticResource Lst.SubAccent}" Text="{Binding Lead}"/>
+                                                    <Span Text="{Binding Rest}"/>
+                                                </FormattedString>
+                                            </Label.FormattedText>
+                                        </Label>
+                                    </VerticalStackLayout>
+                                    <Label Grid.Column="1" IsVisible="{Binding IsMarked}" Text="&#xE91C;" Style="{StaticResource Lst.Check}"
+                                           Margin="8,0,4,0" InputTransparent="True" AutomationProperties.IsInAccessibleTree="False"/>
+                                    <Button Grid.Column="2" Text="{Binding ListenGlyph}" Style="{StaticResource TrayKey.Icon}" BackgroundColor="Transparent" HeightRequest="44" VerticalOptions="Center" Clicked="Listen_Clicked" SemanticProperties.Description="{Binding ActionDescription}"/>
+                                </Grid>
+                                <BoxView VerticalOptions="End" Style="{StaticResource Lst.Divider}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                    <!-- The end of a partial catalog, as the scroller's last thing. Code sets Footer to this or to nothing. -->
+                    <CollectionView.Footer>
+                        <Grid x:Name="EndRow" ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="14,10">
+                            <Label x:Name="Lbl_Partial" Style="{StaticResource Lst.Sub}" FontSize="13" VerticalOptions="Center"/>
+                            <Button x:Name="Btn_More" Grid.Column="1" Style="{StaticResource Btn.Outline}" VerticalOptions="Center" Clicked="More_Clicked"/>
+                        </Grid>
+                    </CollectionView.Footer>
+                </CollectionView>
+                <!-- Provider and Language views: the voice list above is only hidden, never cleared, while they show. -->
+                <CollectionView x:Name="Choices" Style="{StaticResource Lst.Options}" ItemTemplate="{StaticResource Lst.OptionTemplate}" SelectionMode="Single" IsVisible="False" SelectionChanged="Choice_SelectionChanged"/>
+                <!-- In-list states: a short line under the rows (no matches), or one block in the list's place (loading, not set up, failed, empty). -->
+                <VerticalStackLayout x:Name="StateArea" Grid.Row="1" IsVisible="False">
+                    <VerticalStackLayout x:Name="ListNote" Padding="14,14" Spacing="4" IsVisible="False">
+                        <Label x:Name="Lbl_NoteLine" Style="{StaticResource Lst.Sub}" FontSize="13"/>
+                        <Label x:Name="Lbl_NoteMore" Style="{StaticResource Lst.Sub}" FontSize="13" IsVisible="False"/>
+                        <Button x:Name="Btn_NoteMore" Style="{StaticResource Btn.Outline}" HorizontalOptions="Start" Margin="0,6,0,0" IsVisible="False" Clicked="More_Clicked"/>
+                    </VerticalStackLayout>
+                    <VerticalStackLayout x:Name="StateBlock" Padding="20,24" Spacing="6" IsVisible="False">
+                        <ActivityIndicator x:Name="Spinner" Style="{StaticResource Busy.Spinner}" IsRunning="False" IsVisible="False" HorizontalOptions="Center"/>
+                        <Label x:Name="Lbl_BlockGlyph" Style="{StaticResource Lst.Glyph}" FontSize="22" Text="&#xE923;" HorizontalOptions="Center" Margin="0,0,0,6" IsVisible="False" AutomationProperties.IsInAccessibleTree="False"/>
+                        <Label x:Name="Lbl_BlockTitle" Style="{StaticResource Lst.Title}" FontFamily="GeistSemiBold" HorizontalTextAlignment="Center"/>
+                        <Label x:Name="Lbl_BlockText" Style="{StaticResource Lst.Sub}" FontSize="13" HorizontalTextAlignment="Center" LineBreakMode="WordWrap"/>
+                        <HorizontalStackLayout x:Name="BlockButtons" Spacing="10" HorizontalOptions="Center" Margin="0,10,0,0">
+                            <Button x:Name="Btn_BlockPrimary" Style="{StaticResource Btn.Primary}" Clicked="BlockPrimary_Clicked"/>
+                            <Button x:Name="Btn_BlockSecondary" Style="{StaticResource Btn.Outline}" IsVisible="False" Clicked="SetUp_Clicked"/>
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+                </VerticalStackLayout>
+                <!-- Laid over the list's bottom edge: it takes no layout room, so nothing moves. Only its X takes taps. -->
+                <Grid x:Name="NoticeStrip" Grid.RowSpan="2" VerticalOptions="End" ColumnDefinitions="*,44" Padding="14,0,0,0" MinimumHeightRequest="44"
+                      InputTransparent="True" CascadeInputTransparent="False" IsVisible="False">
+                    <BoxView Grid.ColumnSpan="2" InputTransparent="True" Color="{AppThemeBinding Light={StaticResource CardFill}, Dark={StaticResource CardFillDark}}"/>
+                    <BoxView Grid.ColumnSpan="2" Style="{StaticResource Lst.Divider}" VerticalOptions="Start" InputTransparent="True"/>
+                    <Label x:Name="Lbl_Notice" Style="{StaticResource Lst.Sub}" FontSize="13" VerticalOptions="Center" Padding="0,8" LineBreakMode="WordWrap" InputTransparent="True"
+                           TextColor="{AppThemeBinding Light={StaticResource Need}, Dark={StaticResource NeedDark}}"/>
+                    <Button x:Name="Btn_Notice" Grid.Column="1" Text="&#xE91D;" Style="{StaticResource TrayKey.Icon}" FontSize="18" BackgroundColor="Transparent" HeightRequest="44" Clicked="Notice_Clicked"/>
+                </Grid>
+            </Grid>
+        </Border>
+        <!-- Use stays in place at 40% opacity while it would change nothing, as square buttons do. -->
+        <Button x:Name="Btn_Use" Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource Btn.Primary}" Margin="16,12,16,0" HeightRequest="48" MinimumHeightRequest="48"
+                LineBreakMode="TailTruncation" IsEnabled="False" Clicked="Use_Clicked">
+            <VisualStateManager.VisualStateGroups>
+                <VisualStateGroupList>
+                    <VisualStateGroup x:Name="CommonStates">
+                        <VisualState x:Name="Normal"/>
+                        <VisualState x:Name="Disabled">
+                            <VisualState.Setters>
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </VisualState.Setters>
+                        </VisualState>
+                    </VisualStateGroup>
+                </VisualStateGroupList>
+            </VisualStateManager.VisualStateGroups>
+        </Button>
     </Grid>
 </ContentView>

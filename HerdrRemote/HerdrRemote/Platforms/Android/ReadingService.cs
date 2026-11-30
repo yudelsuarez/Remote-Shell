@@ -11,7 +11,6 @@ namespace HerdrRemote.Services;
 [Service(Exported = false, ForegroundServiceType = ForegroundService.TypeMediaPlayback)]
 public sealed class ReadingService : Service
 {
-	internal const string ContentAction = "herdr.reading.controls";
 	internal const string GenerationExtra = "herdr.reading.generation";
 	private const string ProcessExtra = "herdr.reading.process";
 	private static readonly string ProcessIdentity = Guid.NewGuid().ToString("N");
@@ -137,9 +136,9 @@ public sealed class ReadingService : Service
 
 	private Notification Notification()
 	{
-		Intent open = new(this, typeof(MainActivity));
-		open.SetAction(ContentAction);
-		open.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
+		Intent open = new(this, typeof(NotificationActivity));
+		open.SetAction(NotificationActivity.ReaderAction);
+		open.AddFlags(ActivityFlags.NewTask);
 		var builder = new Notification.Builder(this, Channel);
 		builder.SetSmallIcon(Resource.Mipmap.appicon);
 		builder.SetContentTitle("Remote Shell");

@@ -140,11 +140,11 @@ internal sealed class TtsClient
 	}
 
 	// Derives xml:lang from the voice's first two dash-separated parts (en-US-JennyMultilingualNeural -> en-US).
-	// Escapes text before inserting it into SSML.
+	// Escape attribute values and spoken text at the SSML boundary.
 	public Task<SpeechReply> AzureSpeechAsync(string key, string region, string voice, string text, CancellationToken ct)
 	{
 		string locale = string.Join('-', voice.Split('-').Take(2));
-		string ssml = $"<speak version='1.0' xml:lang='{locale}'><voice name='{voice}'>{System.Security.SecurityElement.Escape(text)}</voice></speak>";
+		string ssml = $"<speak version='1.0' xml:lang='{System.Security.SecurityElement.Escape(locale)}'><voice name='{System.Security.SecurityElement.Escape(voice)}'>{System.Security.SecurityElement.Escape(text)}</voice></speak>";
 		ByteArrayContent content = new(Encoding.UTF8.GetBytes(ssml));
 		content.Headers.ContentType = new MediaTypeHeaderValue("application/ssml+xml");
 		HttpRequestMessage request = new(HttpMethod.Post, $"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1") { Content = content };

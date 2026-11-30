@@ -41,9 +41,11 @@
             <!-- The key-bar button owns input focus; the terminal above this view owns touches. -->
             <pages:TerminalKeys x:Name="Input" AutomationId="TerminalInput" Opacity="0" WidthRequest="40" HeightRequest="40"
                    HorizontalOptions="Start" VerticalOptions="Start"/>
-            <pages:TerminalHost x:Name="TerminalHost" ZIndex="1">
-                <pages:TerminalView x:Name="Screen"/>
-            </pages:TerminalHost>
+            <pages:TerminalViewport x:Name="Viewport" ZIndex="1" IsClippedToBounds="True">
+                <pages:TerminalHost x:Name="TerminalHost">
+                    <pages:TerminalView x:Name="Screen"/>
+                </pages:TerminalHost>
+            </pages:TerminalViewport>
             <!-- Only visible content takes input; arrangement bounds the viewport to the terminal cell. -->
             <pages:PaneOverlayScroll x:Name="OverlayScroll" ZIndex="2" VerticalOptions="Start" HorizontalOptions="Fill" Orientation="Vertical" Padding="0" Margin="0"
                         BackgroundColor="{AppThemeBinding Light={StaticResource Bg}, Dark={StaticResource BgDark}}">

@@ -16,7 +16,7 @@ internal sealed class SelfHostedTts : ITtsProvider
 	public bool NeedsKey => true;
 	public bool CanPause => true;
 
-	private static string BaseUrl => App.Setting("tts.selfhosted.base_url", "");
+	internal static string BaseUrl => App.Setting("tts.selfhosted.base_url", "");
 	private static string Model => App.Setting("tts.selfhosted.model", "supertonic-3");
 	private static string Voice => App.Setting("tts.selfhosted.voice", "M3");
 	private static string Lang => App.Setting("tts.selfhosted.lang", "auto");
@@ -84,7 +84,7 @@ internal sealed class SelfHostedTts : ITtsProvider
 	public IPreparedSpeech Prepare(string text, SpeechSettings settings, CancellationToken ct) => new CloudSpeech(OpenAsync(text, settings, ct), nameof(SelfHostedTts), ct);
 
 	// Requires HTTPS because neither platform allows cleartext connections.
-	private static string? CheckBaseUrl(string text) =>
+	internal static string? CheckBaseUrl(string text) =>
 		Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0
 			&& uri.Query.Length == 0 && uri.Fragment.Length == 0 ? null : i18n.Translate("Use an https:// address.");
 

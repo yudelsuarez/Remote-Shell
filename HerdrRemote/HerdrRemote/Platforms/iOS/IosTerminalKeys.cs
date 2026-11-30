@@ -45,12 +45,13 @@ internal sealed class IosTerminalKeys : UIView, IUITextInput
 	{
 		internal static bool Visible { get; private set; }
 		internal static event Action<bool>? Changed;
-		private static NSObject? _shown, _hidden;
+		private static NSObject? _shown, _hidden, _changed;
 
 		internal static void Start()
 		{
 			_shown ??= UIKeyboard.Notifications.ObserveWillShow((_, _) => Set(true));
 			_hidden ??= UIKeyboard.Notifications.ObserveWillHide((_, _) => Set(false));
+			_changed ??= UIKeyboard.Notifications.ObserveWillChangeFrame((_, _) => Changed?.Invoke(Visible));
 		}
 
 		private static void Set(bool visible)

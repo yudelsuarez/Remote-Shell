@@ -23,17 +23,21 @@ import { Terminal, type IMarker, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Anchors } from './anchor';
+import { RowLedger } from './ledger';
 import { Reader, type ReadState } from './reading';
 import { PLACEHOLDER, bindTerminal, paragraphAt, type Area, type Cell } from './rows';
 import { Selection, type MenuAction, type MenuState, type Point } from './selection';
+import { KeyboardPan } from './keyboard-pan';
 
 type HostMessage =
+  | { type: 'panbottom'; lease: string }
   | { type: 'diag' }
   | { type: 'frames'; data: string[] }
   | { type: 'font'; size: number; lineHeight: number }
   | { type: 'theme'; ground: string; ink: string; cursor: string; mark: string; lightMark: string; selection: string; ansi: ITheme;
       work: string; findMark: string; findLightMark: string; missingText: string; reloadText: string }
   | { type: 'reset'; address: string; fresh?: true; lease?: string }
+  | { type: 'viewport'; height: number; fullHeight?: number; follow: boolean; top?: number }
   | { type: 'page'; direction: 'up' | 'down' }
   | { type: 'bottom' }
   | { type: 'image'; key: string; id: number; url: string; width: number; height: number; cols: number; rows: number }
@@ -43,9 +47,9 @@ type HostMessage =
   | { type: 'imageloading'; id: number; loading: boolean }
   | { type: 'clearmark' }
   | { type: 'reading'; active: boolean; id: number }
-  | { type: 'readstate'; id: number; seq: number; state: ReadState }
+  | { type: 'readstate'; id: number; seq: number; state: ReadState; history?: number[] }
   | { type: 'selaction'; action: MenuAction; id?: number; lease?: string }
-  | { type: 'find'; text: string }
+  | { type: 'find'; text: string; retry?: boolean }
   | { type: 'findstep'; direction: -1 | 1 }
   | { type: 'findclose' };
 
@@ -200,6 +204,7 @@ term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
 });
 term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
   sgr &&= !params.includes(1006);
+  if ([9, 1000, 1002, 1003].some(mode => params.includes(mode))) { cancelPendingWheel(); }
   if (params.includes(25)) { cursorShown = false; }
   if (params.includes(2026)) { syncSince = 0; }
   return false;
@@ -223,6 +228,7 @@ term.parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
   return true;
 });
 term.parser.registerEscHandler({ final: 'c' }, () => {
+  retireWheel();
   sgr = false;
   cursorShown = true;
   syncSince = 0;
@@ -235,6 +241,7 @@ term.buffer.onBufferChange((buffer) => {
     kittyStacks.alternate = [0];
   }
   bufferChanged();
+  ledger.reset();
   reader.touch();
   repaint();
 });
@@ -253,6 +260,7 @@ function sendModes(origin: string): void {
     sgr,
     kitty: kittyStacks[term.buffer.active.type][kittyStacks[term.buffer.active.type].length - 1],
   };
+  if (modes.mouse === 'none' && (sentWheelUp !== 0 || pendingWheel !== null)) { retireWheel(); }
   const shown = JSON.stringify(modes);
   if (shown !== modesSent) {
     tapRevision++;
@@ -703,14 +711,33 @@ function scrollLines(lines: number, steps: number, column: number, row: number, 
 
 // Accumulate wheel steps by direction and send at most once per animation frame at the last cell.
 // Flush accumulated steps before a direction change.
-let pendingWheel: { direction: 'up' | 'down'; lines: number; column: number; row: number; origin: string } | null = null;
+let pendingWheel: { direction: 'up' | 'down'; lines: number; credit: number; column: number; row: number; origin: string } | null = null;
 let wheelFrame = 0;
+// A switch between active reporting modes can invalidate an unsent packet, not steps already sent.
+let sentWheelUp = 0;
+
+function cancelPendingWheel(): void {
+  window.cancelAnimationFrame(wheelFrame);
+  wheelFrame = 0;
+  pendingWheel = null;
+}
+
+function clearWheelCredit(): void {
+  sentWheelUp = 0;
+  if (pendingWheel !== null) { pendingWheel.credit = 0; }
+}
+
+function retireWheel(): void {
+  cancelPendingWheel();
+  sentWheelUp = 0;
+}
 
 function queueWheel(direction: 'up' | 'down', steps: number, column: number, row: number, origin: string): void {
   if (pendingWheel !== null && (pendingWheel.direction !== direction || pendingWheel.origin !== origin)) {
     flushWheel();
   }
-  pendingWheel = { direction, lines: (pendingWheel?.lines ?? 0) + steps, column, row, origin };
+  const credit = keyboardPan.keyboardClipped ? (direction === 'up' ? steps : -steps) : 0;
+  pendingWheel = { direction, lines: (pendingWheel?.lines ?? 0) + steps, credit: (pendingWheel?.credit ?? 0) + credit, column, row, origin };
   if (wheelFrame === 0) {
     wheelFrame = window.requestAnimationFrame(() => { if (origin === lease) { flushWheel(); } });
   }
@@ -721,9 +748,10 @@ function flushWheel(): void {
   wheelFrame = 0;
   const wheel = pendingWheel;
   pendingWheel = null;
-  if (wheel !== null) {
-    const { origin, ...fields } = wheel;
+  if (wheel !== null && term.buffer.active.type === 'alternate' && term.modes.mouseTrackingMode !== 'none') {
+    const { origin, credit, ...fields } = wheel;
     send({ type: 'wheel', ...fields }, origin);
+    sentWheelUp = Math.max(0, sentWheelUp + credit);
   }
 }
 
@@ -734,6 +762,7 @@ function gridNow(): { cols: number; rows: number; width: number; height: number 
   const box = container.getBoundingClientRect();
   return { cols: term.cols, rows: term.rows, width: Math.round(box.width), height: Math.round(box.height) };
 }
+let contacts = 0;
 let gesture = {
   lease: '',
   readingId: 0,
@@ -758,7 +787,7 @@ let gesture = {
   lastX: 0,
   // Route the touch to selection (initial hold or handle), or track a touch starting outside it.
   // An outside tap clears selection; scrolling or pinching preserves it.
-  owner: '' as '' | 'selection' | 'outside',
+  owner: '' as '' | 'selection' | 'outside' | 'covered',
   // Last displayed pinch size, initially the starting size, and whether a move message was sent.
   pinchShown: 0,
   pinchSent: false,
@@ -772,6 +801,23 @@ let tapRevision = 0;
 let tapTimer: number | undefined;
 // Start selection after a stationary LONG_PRESS_MS hold; movement, a second finger or early release cancels the timer.
 let pressTimer: number | undefined;
+let selectionMenu: MenuState = null;
+let selectionMenuShown = '';
+
+function showSelectionMenu(): void {
+  let menu = selectionMenu;
+  if (menu !== null) {
+    const bottom = Math.min(keyboardPan.visibleHeight, menu.y + menu.height);
+    const top = Math.max(keyboardPan.visibleTop, menu.y);
+    menu = bottom > top ? { ...menu, y: top, height: bottom - top } : null;
+  }
+  const shown = `${selectionLease}:${JSON.stringify(menu)}`;
+  if (shown !== selectionMenuShown) {
+    selectionMenuShown = shown;
+    send({ type: 'selmenu', menu }, selectionLease);
+  }
+}
+
 const selection = new Selection({
   term,
   anchors,
@@ -794,26 +840,47 @@ const selection = new Selection({
     if (image !== undefined) { actOnImage(image, selectionLease); }
   },
   started: () => send({ type: 'selectstart' }, selectionLease),
-  menu: (menu) => send({ type: 'selmenu', menu }, selectionLease),
+  menu: (menu) => {
+    selectionMenu = menu;
+    showSelectionMenu();
+  },
 });
-// Hold a partial ?2026 frame or alternate-screen resize until the next write or its timeout.
+// A partial ?2026 frame is not eligible for reading or a ledger snapshot.
 const syncLeft = (): number => {
   const now = performance.now();
-  return Math.max(syncSince !== 0 ? SYNC_MAX_MS - (now - syncSince) : 0, resizeSince !== 0 ? RESIZE_MAX_MS - (now - resizeSince) : 0, 0);
+  return Math.max(syncSince !== 0 ? SYNC_MAX_MS - (now - syncSince) : 0, 0);
 };
-const syncOpen = (): boolean => syncLeft() > 0;
-anchors.held = syncOpen;
+// Kept whenever the Pane is open, reading or not, so a reading started on a finished reply already knows the interface rows.
+const ledger = new RowLedger(term, syncLeft);
+const readingWait = (): number => {
+  const now = performance.now();
+  return Math.max(syncLeft(), resizeSince !== 0 ? RESIZE_MAX_MS - (now - resizeSince) : 0, ledger.resizeWait);
+};
+anchors.held = () => readingWait() > 0;
 // Connect terminal sentence intake, C# speech messages and reading highlights.
 const reader = new Reader({
   term,
   anchors,
   post: (message) => send(message as unknown as LeaseMessage, lease),
   lastWriteAt: () => lastWriteAt,
-  syncLeft,
+  syncLeft: readingWait,
   cursorVisible: () => cursorShown,
+  ledger,
   // Changes requested during overlay drawing belong to that frame; do not schedule another.
   redraw: () => { readStamp++; if (!drawingOverlays) { repaint(); } },
 });
+const keyboardPan = new KeyboardPan(container, term, () => {
+  tapRevision++;
+  selection.place();
+  showSelectionMenu();
+}, () => {
+  // Geometry changes inspect only the selected logical line, never the entire history or the output path.
+  const hit = !screenMoving && findCurrent !== null && !findCurrent.marker.isDisposed ? findHits(findCurrent.marker.line, findCurrent.marker.line + 1).find(isCurrent) : undefined;
+  if (!hit) { return undefined; }
+  const y = term.buffer.active.viewportY;
+  return { first: hit.areas[0].top - y, last: hit.areas[hit.areas.length - 1].bottom - y };
+});
+term.buffer.onBufferChange(retireWheel);
 // Hide the selection menu while a scroll or pinch moves the screen.
 let screenMoving = false;
 
@@ -873,6 +940,7 @@ document.head.appendChild(pulse);
 
 // Map page coordinates to viewport-relative cells; return null outside the grid.
 function cellAt(clientX: number, clientY: number): { row: number; col: number } | null {
+  if (!keyboardPan.containsY(clientY)) { return null; }
   const screen = container.querySelector('.xterm-screen') as HTMLElement;
   const box = screen.getBoundingClientRect();
   const row = Math.floor((clientY - box.top) / (box.height / term.rows));
@@ -1064,6 +1132,9 @@ let findCurrent: { marker: IMarker; offset: number } | null = null;
 // and highlights until lines change. Key highlight elements by line, offset and row; findStamp follows the current match.
 const FIND_WAIT_MS = 150;
 let findPending: string | null = null;
+let findMayNavigate = true;
+let findRetry = false;
+let findChoice: { marker: IMarker; offset: number } | null = null;
 let findTimer: number | undefined;
 let findKept: { key: string; stamp: number; hits: FindHit[] } | null = null;
 const findPool = new Map<string, HTMLElement>();
@@ -1166,20 +1237,28 @@ function isCurrent(hit: FindHit): boolean {
 }
 
 // Select the indexed match and report its 1-based index and total to C#; report index 0 if none exists.
-function findSelect(hits: FindHit[], index: number, origin: string): void {
+function findSelect(hits: FindHit[], index: number, origin: string, navigate: boolean): void {
   if (origin !== lease) { return; }
-  findCurrent?.marker.dispose();
-  findCurrent = null;
   const hit = hits[index];
+  if (hit === undefined || !isCurrent(hit)) {
+    findCurrent?.marker.dispose();
+    findCurrent = null;
+    if (hit !== undefined) {
+      const buffer = term.buffer.active;
+      const marker = term.registerMarker(hit.line - (buffer.baseY + buffer.cursorY));
+      findCurrent = marker === undefined ? null : { marker, offset: hit.offset };
+    }
+  }
   if (hit !== undefined) {
     const buffer = term.buffer.active;
-    const marker = term.registerMarker(hit.line - (buffer.baseY + buffer.cursorY));
-    findCurrent = marker === undefined ? null : { marker, offset: hit.offset };
     const top = hit.areas[0].top;
     const bottom = hit.areas[hit.areas.length - 1].bottom;
-    if (top < buffer.viewportY || bottom >= buffer.viewportY + term.rows) {
-      renderLease = origin;
-      term.scrollToLine(Math.max(0, top - Math.floor(term.rows / 3)));
+    if (navigate) {
+      if (top < buffer.viewportY || bottom >= buffer.viewportY + term.rows) {
+        renderLease = origin;
+        term.scrollToLine(Math.max(0, top - Math.floor(term.rows / 3)));
+      }
+      keyboardPan.reveal(top - buffer.viewportY, bottom - buffer.viewportY);
     }
   }
   findSent = `${hit === undefined ? 0 : index + 1}/${hits.length}`;
@@ -1197,14 +1276,21 @@ function allHits(): FindHit[] {
   return findKept.hits;
 }
 
-function find(text: string): void {
+function find(text: string, retry = false): void {
+  const current = findPending ?? findText;
+  if (retry && current !== '' && text !== current) { return; }
+  if (!retry) {
+    findMayNavigate = true;
+    findChoice = null;
+  }
   const origin = lease;
   findPending = text;
+  findRetry = retry;
   window.clearTimeout(findTimer);
   findTimer = window.setTimeout(() => runFind(origin), FIND_WAIT_MS);
 }
 
-// Run a pending debounced search now and select the newest match; navigation does not wait for the timer.
+// Explicit, cold and untouched searches select newest; only a still-proven deliberate step survives a refresh.
 function runFind(origin: string): void {
   if (origin !== lease) { return; }
   window.clearTimeout(findTimer);
@@ -1215,20 +1301,27 @@ function runFind(origin: string): void {
     findText = text;
     findKey = foldFind(text);
     const hits = allHits();
-    findSelect(hits, hits.length - 1, origin);
+    const chosen = findRetry ? findChoice : null;
+    const choice = chosen !== null && !chosen.marker.isDisposed ? hits.findIndex(hit => hit.line === chosen.marker.line && hit.offset === chosen.offset) : -1;
+    findSelect(hits, choice < 0 ? hits.length - 1 : choice, origin, findMayNavigate);
   }
 }
 
 // Move older (-1) or newer (+1), wrapping; select the newest match if the previous one disappeared.
 function findStep(direction: -1 | 1): void {
   const origin = lease;
+  findMayNavigate = false;
   runFind(origin);
   const hits = allHits();
   const at = hits.findIndex(isCurrent);
-  findSelect(hits, at < 0 ? hits.length - 1 : (at + direction + hits.length) % hits.length, origin);
+  findSelect(hits, at < 0 ? hits.length - 1 : (at + direction + hits.length) % hits.length, origin, true);
+  findChoice = findCurrent;
 }
 
 function findClose(): void {
+  findMayNavigate = true;
+  findRetry = false;
+  findChoice = null;
   window.clearTimeout(findTimer);
   findTimer = undefined;
   findPending = null;
@@ -1435,6 +1528,23 @@ function creditBatch(): void {
 
 function receive(message: HostMessage): void {
   switch (message.type) {
+    case 'panbottom':
+      if (message.lease === lease) { retireWheel(); keyboardPan.bottom(); }
+      break;
+    case 'viewport': {
+      const top = keyboardPan.visibleTop, bottom = keyboardPan.visibleHeight, open = keyboardPan.keyboardClipped;
+      const refocus = keyboardPan.viewport(message.height, message.follow, message.top, message.fullHeight);
+      if (top !== keyboardPan.visibleTop || bottom !== keyboardPan.visibleHeight) { tapRevision++; }
+      if (refocus || open !== keyboardPan.keyboardClipped) { clearWheelCredit(); }
+      if (refocus) { findMayNavigate = false; }
+      if (refocus && term.buffer.active.viewportY < term.buffer.active.baseY) {
+        renderLease = lease;
+        term.scrollToBottom();
+      }
+      selection.place();
+      showSelectionMenu();
+      break;
+    }
     case 'diag':
       send({ type: 'diagstate', buffer: term.buffer.active.type, viewportY: term.buffer.active.viewportY,
         baseY: term.buffer.active.baseY, resetRun, read: reader.active, gesture: gesture.owner }, lease);
@@ -1504,6 +1614,8 @@ function receive(message: HostMessage): void {
       break;
     case 'reset': {
       tapRevision++;
+      retireWheel();
+      keyboardPan.reset();
       if (message.fresh) {
         if (typeof message.lease !== 'string' || !/^[1-9][0-9]*$/.test(message.lease)) {
           throw new Error('A fresh terminal reset requires an owner lease.');
@@ -1519,9 +1631,6 @@ function receive(message: HostMessage): void {
         window.clearTimeout(tapTimer);
         pressTimer = tapTimer = undefined;
         lastTap = null;
-        window.cancelAnimationFrame(wheelFrame);
-        wheelFrame = 0;
-        pendingWheel = null;
         gesture.owner = '';
         gesture.lease = '';
         gesture.moved = true;
@@ -1551,6 +1660,7 @@ function receive(message: HostMessage): void {
         if (run !== resetRun) { return; }
         renderLease = origin;
         term.reset();
+        ledger.replaced(address !== '' && currentAddress === address);
         findEpoch++;
         currentAddress = address;
         picturesStamp++;
@@ -1563,7 +1673,7 @@ function receive(message: HostMessage): void {
         sgr = false;
         cursorShown = true;
         syncSince = 0;
-        // Reset removes tags, markers and frame continuity; reading can recover only by aligning its retained row text.
+        // Reset removes cell tags and markers; reading can recover only by aligning its retained row text.
         reader.reset();
         kittyStacks = { normal: [0], alternate: [0] };
         modesSent = '';
@@ -1574,12 +1684,22 @@ function receive(message: HostMessage): void {
       });
       break;
     }
-    case 'page':
-      scrollLines(message.direction === 'up' ? -term.rows : term.rows, Math.ceil(term.rows / 3), Math.floor(term.cols / 2), Math.floor(term.rows / 2), lease);
+    case 'page': {
+      const rows = keyboardPan.visibleRows;
+      const open = keyboardPan.keyboardClipped, count = open ? rows.count : term.rows;
+      const target = open ? rows.center : rows.pointer;
+      if (count > 0 && (target !== null || (!open && term.buffer.active.type === 'normal'))) {
+        findMayNavigate = false;
+        scrollLines(message.direction === 'up' ? -count : count, Math.ceil(count / 3), Math.floor(term.cols / 2), target ?? 0, lease);
+      }
       break;
+    }
     case 'bottom':
+      findMayNavigate = false;
+      clearWheelCredit();
       renderLease = lease;
       term.scrollToBottom();
+      keyboardPan.bottom();
       break;
     case 'image': {
       // Revoke the old Blob URL when the program reuses an image key.
@@ -1654,7 +1774,7 @@ function receive(message: HostMessage): void {
       selection.act(message.action, message.id);
       break;
     case 'find':
-      find(message.text);
+      find(message.text, message.retry);
       break;
     case 'findstep':
       findStep(message.direction);
@@ -1664,7 +1784,7 @@ function receive(message: HostMessage): void {
       break;
     case 'readstate':
       if (reading.active && message.id === reading.id) {
-        reader.setState(message.seq, message.state);
+        reader.setState(message.seq, message.state, message.history);
       }
       break;
   }
@@ -1673,8 +1793,18 @@ function receive(message: HostMessage): void {
 function onTouchStart(event: TouchEvent): void {
   const origin = lease;
   event.preventDefault();
+  const continuing = contacts > 0;
+  contacts = event.touches.length;
+  if (!origin || (continuing && contacts > 1 && gesture.lease !== origin)) { return; }
   window.clearTimeout(tapTimer);
   const first = event.touches[0];
+  if (!gesture.twoFingers && [...event.touches].some((touch) => !keyboardPan.containsY(touch.clientY))) {
+    window.clearTimeout(pressTimer);
+    if (gesture.owner === 'selection') { selection.release(); }
+    gesture.lease = origin;
+    gesture.owner = 'covered';
+    return;
+  }
   if (lastTap !== null && (event.touches.length !== 1 || gesture.owner === 'selection'
     || event.timeStamp - lastTap.time >= DOUBLE_TAP_MS
     || Math.hypot(first.clientX - lastTap.x, first.clientY - lastTap.y) > DOUBLE_TAP_PX)) {
@@ -1754,7 +1884,7 @@ function onTouchStart(event: TouchEvent): void {
 function onTouchMove(event: TouchEvent): void {
   event.preventDefault();
   const origin = gesture.lease;
-  if (origin !== lease) { return; }
+  if (!origin || origin !== lease || gesture.owner === 'covered') { return; }
   const first = event.touches[0];
   if (event.touches.length === 1 && !gesture.twoFingers) {
     if (gesture.owner === 'selection') {
@@ -1777,17 +1907,40 @@ function onTouchMove(event: TouchEvent): void {
       return;
     }
     moveScreen(true);
+    findMayNavigate = false;
     // A drag of one cell height scrolls one line; dragging down shows older lines (scrollLines).
     const cellHeight = (container.querySelector('.xterm-screen') as HTMLElement).clientHeight / term.rows;
-    gesture.scrollRemainder += deltaY;
+    let pixels = gesture.scrollRemainder + deltaY;
+    gesture.scrollRemainder = 0;
+    // On reversal, return through normal history before panning the live screen's lower rows.
+    const buffer = term.buffer.active;
+    if (pixels < 0 && keyboardPan.atTop && buffer.type === 'normal' && buffer.viewportY < buffer.baseY) {
+      const newer = Math.min(buffer.baseY - buffer.viewportY, Math.trunc(-pixels / cellHeight));
+      if (newer > 0) {
+        scrollLines(newer, newer, 0, 0, origin);
+        pixels += newer * cellHeight;
+      }
+      if (buffer.viewportY < buffer.baseY) {
+        gesture.scrollRemainder = pixels;
+        gesture.lastY = first.clientY;
+        return;
+      }
+    }
+    gesture.scrollRemainder = keyboardPan.drag(pixels);
     const lines = Math.trunc(gesture.scrollRemainder / cellHeight);
     if (lines !== 0) {
-      const cell = cellAt(first.clientX, first.clientY) ?? { row: 0, col: 0 };
-      scrollLines(-lines, Math.abs(lines), cell.col, cell.row, origin);
+      const box = container.querySelector('.xterm-screen')!.getBoundingClientRect();
+      const cell = cellAt(Math.max(box.left, Math.min(box.right - 1, first.clientX)), Math.max(keyboardPan.visibleTop, box.top, Math.min(box.bottom - 1, keyboardPan.visibleHeight - 1, first.clientY)));
+      let routed = lines;
+      if (keyboardPan.keyboardClipped && buffer.type === 'alternate' && term.modes.mouseTrackingMode !== 'none') {
+        const available = Math.max(0, sentWheelUp + (pendingWheel?.credit ?? 0));
+        routed = lines > 0 ? lines : -Math.min(-lines, available);
+      }
+      if (routed !== 0 && (cell || buffer.type === 'normal')) { scrollLines(-routed, Math.abs(routed), cell?.col ?? 0, cell?.row ?? 0, origin); }
       gesture.scrollRemainder -= lines * cellHeight;
     }
     // Dragging beyond the terminal's bottom edge dismisses the keyboard.
-    if (!gesture.dismissed && first.clientY > document.documentElement.clientHeight) {
+    if (!gesture.dismissed && first.clientY > keyboardPan.visibleHeight) {
       gesture.dismissed = true;
       send({ type: 'dismiss' }, origin);
     }
@@ -1823,8 +1976,9 @@ function onTouchMove(event: TouchEvent): void {
 // Shared by touchend and touchcancel; a cancelled touch reports a changed font but triggers no action.
 function onTouchEnd(event: TouchEvent): void {
   event.preventDefault();
+  contacts = event.touches.length;
   const origin = gesture.lease;
-  if (origin !== lease) { return; }
+  if (!origin || origin !== lease) { return; }
   if (event.touches.length > 0) {
     return;
   }
@@ -1832,7 +1986,8 @@ function onTouchEnd(event: TouchEvent): void {
   const previousTap = lastTap;
   lastTap = null;
   window.clearTimeout(pressTimer);
-  moveScreen(false);
+  if (!gesture.twoFingers) { moveScreen(false); }
+  if (gesture.owner === 'covered') { return; }
   // Release the selected handle or long press and show the menu.
   if (gesture.owner === 'selection') {
     selection.release();
@@ -1845,6 +2000,7 @@ function onTouchEnd(event: TouchEvent): void {
     }
   }
   if (gesture.twoFingers) {
+    gesture.twoFingers = false;
     // Commit pinch zoom: remove the preview transform, fit the new font size once, and restore the anchor once.
     const screen = container.querySelector('.xterm-screen') as HTMLElement;
     screen.style.transform = '';
@@ -1855,6 +2011,10 @@ function onTouchEnd(event: TouchEvent): void {
       keepPlace();
     }
     pinchAnchor = null;
+    if (screenMoving) {
+      selection.follow();
+      moveScreen(false);
+    }
     if (gesture.pinchSent) {
       send({ type: 'pinch', phase: 'end', size: gesture.pinchShown }, origin);
     }
@@ -1945,7 +2105,7 @@ Promise.all([fonts, themed]).then(() => {
   grid = gridNow();
   sendDocument({ type: 'ready', ...grid });
   sendCell();
-  term.onWriteParsed(() => { resizeSince = 0; bufferChanged(); reader.touch(); });
+  term.onWriteParsed(() => { resizeSince = 0; bufferChanged(); ledger.written(); reader.touch(); });
   term.onScroll(() => {
     tapRevision++;
     screenStamp++;
@@ -1957,6 +2117,7 @@ Promise.all([fonts, themed]).then(() => {
   // Grid changes from pinch, keyboard or rotation reflow text and cell tags; reading must resolve them again.
   term.onResize(() => {
     if (term.buffer.active.type === 'alternate') { resizeSince = performance.now(); }
+    ledger.resized();
     tapRevision++;
     findEpoch++;
     bufferChanged();

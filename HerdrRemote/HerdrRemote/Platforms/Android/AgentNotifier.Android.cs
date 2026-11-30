@@ -7,7 +7,7 @@ namespace HerdrRemote.Services;
 // Local Android notifications with a notification channel and an immutable, updatable tap intent; no FCM.
 public static partial class AgentNotifier
 {
-	// The extras that carry the pane id and its Mac from the notification to MainActivity.
+	// The pane and machine keys are shared by the tap payload and delivered notification metadata.
 	internal const string PaneExtra = "herdr.pane";
 	internal const string MachineExtra = "herdr.machine";
 	internal const string NeedsExtra = "herdr.needs";
@@ -25,8 +25,9 @@ public static partial class AgentNotifier
 			manager.CreateNotificationChannel(new NotificationChannel(ChannelId, Languages.i18n.Translate("Agents"), NotificationImportance.Default));
 			_channelCreated = true;
 		}
-		var open = new Intent(context, typeof(MainActivity));
-		open.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop);
+		var open = new Intent(context, typeof(NotificationActivity));
+		open.SetAction(NotificationActivity.AgentAction);
+		open.AddFlags(ActivityFlags.NewTask);
 		open.PutExtra(PaneExtra, paneId);
 		open.PutExtra(MachineExtra, machine);
 		// Stable across processes, so a notice of the same pane replaces the last one after an app restart too.

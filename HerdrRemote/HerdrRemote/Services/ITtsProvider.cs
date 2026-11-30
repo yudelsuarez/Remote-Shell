@@ -210,6 +210,8 @@ public sealed record ChoiceOption(string Id, string Text, string? Detail = null,
 	IReadOnlyList<string>? PromptLanguages = null, int? MaximumTextLength = null, string? Shutdown = null, bool? SpeechSupported = null,
 	IReadOnlyList<string>? Languages = null);
 
+public enum TtsAccess { NotNeeded, Ready, Missing, Unknown }
+
 public sealed record ChoiceList(string Title, List<ChoiceOption> Options, string? SelectedId, string? Error,
 	string? Field = null, string? Hint = null, Func<string, string?>? Check = null,
 	string? Continuation = null, bool Partial = false, string? Note = null, bool ReadOnly = false, string? RefreshError = null);
@@ -244,16 +246,28 @@ public static partial class TtsProviders
 	public static async Task<Dictionary<string, bool?>> SavedKeysAsync()
 	{
 		Dictionary<string, bool?> states = [];
-		foreach (ITtsProvider provider in All.Where(p => p.NeedsKey))
-		{
-			try { states[provider.Id] = !string.IsNullOrEmpty(await App.GetApiKeyAsync(provider.Id)); }
-			catch (Exception ex)
-			{
-				Debug.WriteLine($"[Voices] key state {provider.Id}: {ex.GetType().Name}");
-				states[provider.Id] = null;
-			}
-		}
+		foreach (ITtsProvider provider in All.Where(p => p.NeedsKey)) { states[provider.Id] = await KeySavedAsync(provider); }
 		return states;
+	}
+
+	// Whether the provider's API key is saved; null when the secure store cannot answer.
+	private static async Task<bool?> KeySavedAsync(ITtsProvider provider)
+	{
+		try { return !string.IsNullOrEmpty(await App.GetApiKeyAsync(provider.Id)); }
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"[Voices] key state {provider.Id}: {ex.GetType().Name}");
+			return null;
+		}
+	}
+
+	// Decided before any network call: whether the provider can load its voices with what is saved.
+	// Your server's key is optional (it is sent only when saved); its base URL is what it needs.
+	public static async Task<TtsAccess> AccessAsync(ITtsProvider provider)
+	{
+		if (!provider.NeedsKey) { return TtsAccess.NotNeeded; }
+		if (provider == SelfHosted) { return SelfHostedTts.CheckBaseUrl(SelfHostedTts.BaseUrl) is null ? TtsAccess.Ready : TtsAccess.Missing; }
+		return await KeySavedAsync(provider) switch { true => TtsAccess.Ready, false => TtsAccess.Missing, null => TtsAccess.Unknown };
 	}
 
 	public static string KeySummary(IReadOnlyDictionary<string, bool?> states)

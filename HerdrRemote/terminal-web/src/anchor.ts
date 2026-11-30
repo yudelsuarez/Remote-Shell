@@ -605,7 +605,7 @@ export class Anchors {
   // Find exactly one row shift that explains the old band at the current width. All overlapping rows must agree, supported by
   // at least MIN_OTHER_ROWS distinct non-blank rows or MIN_OTHER_CHARS characters. If none matches, try stationary rewrites by
   // excluding suspect rows at shift 0. `agree` records supporting non-blank rows outside each span's own rows.
-  private moveSame(band: Band, suspects: Span[]): { shift: number; agree: number[]; strict: boolean } | 'ambiguous' | null {
+  private moveSame(band: Band, suspects: Span[], evidenceOnly?: WeakSet<Span>): { shift: number; agree: number[]; strict: boolean } | Map<Span, number> | 'ambiguous' | null {
     const buffer = this.term.buffer.active;
     const alt = this.alternate;
     const n = band.rows.length;
@@ -652,9 +652,25 @@ export class Anchors {
     };
     let valid = scan(new Set(), null);
     let strict = true;
+    let blocks: Map<Span, number> | null = null;
+    if (valid.length === 0 && evidenceOnly !== undefined) {
+      // Exact moving body blocks take precedence over a fixed interface's stationary rewrite evidence.
+      blocks = this.moveBlocks(band, suspects);
+      if ([...blocks.values()].some((shift) => shift !== 0) || this.cuts.length > 0) { return blocks; }
+      // Unique zero-shift blocks support stationary rewrites; they are not competing movement.
+      for (const span of blocks.keys()) {
+        const loc = band.locs.get(span)!;
+        for (let row = loc.first.row; row <= loc.last.row; row++) { skip.delete(row - band.top); }
+      }
+      for (const [span, loc] of band.locs) {
+        if (evidenceOnly.has(span)) {
+          for (let row = loc.first.row; row <= loc.last.row; row++) { skip.add(row - band.top); }
+        }
+      }
+    }
     if (valid.length === 0 && skip.size > 0) { valid = scan(skip, 0); strict = false; }
     this.lastMove = { valid: valid.map((v) => v.k), strict, best, band: [band.top, band.top + n - 1], suspects: suspects.length };
-    return valid.length === 1 ? { shift: valid[0].k, agree: valid[0].agree, strict } : valid.length === 0 ? null : 'ambiguous';
+    return valid.length === 1 ? { shift: valid[0].k, agree: valid[0].agree, strict } : valid.length === 0 ? blocks : 'ambiguous';
   }
 
   // If a whole-band shift fails, compare contiguous row blocks at the same width. Each block ends at a mismatch or edge.
@@ -867,7 +883,7 @@ export class Anchors {
   // Resolve the chain in stream order using tags, then neighbors proven in this pass, then measured band movement.
   // Retain proven continuity for off-screen alternate-buffer spans. Update each status and location, retag spans found without
   // tags, and refresh holder.band after the pass.
-  resolve(chain: Span[], holder: Holder, focus: Span | null, whole = false): Resolved {
+  resolve(chain: Span[], holder: Holder, focus: Span | null, whole = false, evidenceOnly?: WeakSet<Span>): Resolved {
     const result: Resolved = { found: 0, movement: 'none', shift: 0, changed: [] };
     if (this.held()) { return result; }
     this.stats.passes++;
@@ -919,11 +935,11 @@ export class Anchors {
     const band = holder.band;
     if (open.length > 0 && band !== null && band.alt === nowAlt) {
       if (!whole && band.cols === this.term.cols) {
-        const moved = this.moveSame(band, open);
+        const moved = this.moveSame(band, open, evidenceOnly);
         if (moved === 'ambiguous') {
           result.movement = 'ambiguous';
-        } else if (moved === null) {
-          const proven = this.moveBlocks(band, open);
+        } else if (moved === null || moved instanceof Map) {
+          const proven = moved ?? this.moveBlocks(band, open);
           const rows = nowAlt ? this.term.rows : this.term.buffer.active.length;
           const place = (old: Loc, k: number): Loc => ({ first: { row: old.first.row + k, col: old.first.col }, last: { row: old.last.row + k, col: old.last.col }, lastWidth: old.lastWidth });
           const used = new Set<number>();

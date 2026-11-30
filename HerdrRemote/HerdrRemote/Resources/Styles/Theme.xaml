@@ -177,6 +177,9 @@
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Ink3}, Dark={StaticResource Ink3Dark}}"/>
     </Style>
+    <Style x:Key="Lst.SubAccent" TargetType="Span">
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Acc}, Dark={StaticResource AccDark}}"/>
+    </Style>
     <Style x:Key="Agent.L2" TargetType="Label" BasedOn="{StaticResource Lst.Sub}">
         <Setter Property="Margin" Value="0,3,0,0"/>
     </Style>
@@ -346,10 +349,9 @@
         <Setter Property="ColumnDefinitions" Value="Auto,*,Auto"/>
         <Setter Property="ColumnSpacing" Value="10"/>
     </Style>
-    <!-- Tab rows show a number, icon, name, and address or map.
-         The icon column matches the agent icon width and centers narrower terminal icons so names line up. -->
+    <!-- The first column centers a 22-point map or tab number; the last column reserves the pane code before the name truncates. -->
     <Style x:Key="Row.Tab" TargetType="Grid" BasedOn="{StaticResource Row.Pane}">
-        <Setter Property="ColumnDefinitions" Value="Auto,24,*,Auto"/>
+        <Setter Property="ColumnDefinitions" Value="24,24,*,Auto"/>
     </Style>
     <Style x:Key="Row.PaneName" TargetType="Label">
         <Setter Property="FontFamily" Value="Geist"/>
@@ -550,7 +552,14 @@
             <Grid Style="{StaticResource Lst.Row}" ColumnDefinitions="*,Auto">
                 <VerticalStackLayout VerticalOptions="Center">
                     <Label Style="{StaticResource Lst.Title}" Text="{Binding Text}"/>
-                    <Label Style="{StaticResource Lst.Sub}" Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}"/>
+                    <Label Style="{StaticResource Lst.Sub}" IsVisible="{Binding HasSubtitle}">
+                        <Label.FormattedText>
+                            <FormattedString>
+                                <Span Style="{StaticResource Lst.SubAccent}" Text="{Binding SubtitleLead}"/>
+                                <Span Text="{Binding Subtitle}"/>
+                            </FormattedString>
+                        </Label.FormattedText>
+                    </Label>
                 </VerticalStackLayout>
                 <Label Grid.Column="1" Style="{StaticResource Lst.Check}" Text="&#xE91C;" IsVisible="{Binding Selected}" InputTransparent="True"/>
             </Grid>
@@ -702,11 +711,14 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <!-- No column spacing: an empty Start slot would still leave its gaps before the keys. Each separator carries
+         its own 6-point gap on both sides, so hidden slots take no space. -->
     <Style x:Key="Tray.Grid" TargetType="Grid">
-        <Setter Property="ColumnSpacing" Value="6"/>
+        <Setter Property="ColumnSpacing" Value="0"/>
         <Setter Property="RowSpacing" Value="6"/>
     </Style>
     <Style x:Key="Tray.Sep" TargetType="BoxView">
+        <Setter Property="Margin" Value="6,0"/>
         <Setter Property="WidthRequest" Value="1"/>
         <Setter Property="HeightRequest" Value="22"/>
         <Setter Property="VerticalOptions" Value="Center"/>

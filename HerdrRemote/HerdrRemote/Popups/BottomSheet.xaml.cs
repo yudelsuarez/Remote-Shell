@@ -15,6 +15,9 @@ public partial class BottomSheet : ContentView
 	public event EventHandler? Closed;
 	public event EventHandler? Closing;
 	public bool IsClosing => _closing;
+	// The page under the sheet when the sheet closed with the keyboard up: once the sheet is off it, native focus can have
+	// moved to one of its fields (PopupsHandle.PopBottomSheetAsync lowers the keyboard again there).
+	internal ContentPage? KeyboardPage { get; private set; }
 	internal double BodyHeightLimit => Panel.MaximumHeightRequest - Panel.Padding.VerticalThickness
 		- Grab.HeightRequest - Grab.Margin.VerticalThickness;
 	// Raised once the slide-up has finished (not for a sheet closed before it did): a field takes the keyboard then.
@@ -38,11 +41,7 @@ public partial class BottomSheet : ContentView
 		double band = Window is { Height: > 0 } window && Parent is View root ? Math.Max(0, window.Height - root.Frame.Bottom) : 0;
 #if ANDROID
 		// The page excludes the docked keyboard as well as system bars. Never extend the panel into the IME.
-		if (Parent is View { Handler.PlatformView: Android.Views.View native }
-			&& AndroidX.Core.View.ViewCompat.GetRootWindowInsets(native)?.IsVisible(AndroidX.Core.View.WindowInsetsCompat.Type.Ime()) == true)
-		{
-			band = 0;
-		}
+		if (KeyboardShown) { band = 0; }
 #elif IOS
 		// MAUI already sizes the host above the keyboard. Only the native bottom safe area is paintable.
 		if (Host.Handler?.PlatformView is UIKit.UIView { Window: { } nativeWindow }
@@ -139,31 +138,53 @@ public partial class BottomSheet : ContentView
 		_closing = true;
 		accept?.Invoke();
 		// Start hiding while the field still owns native focus; Closing/body transparency can transfer it on Android.
-		double height = Host.Height;
-		Task<bool>? hideKeyboard = this.GetVisualTreeDescendants().OfType<InputView>()
-			.FirstOrDefault(entry => entry is Entry or Editor && entry.IsFocused)?.HideSoftInputAsync(CancellationToken.None);
+		// A field can lose focus while the keyboard stays up on Android: then the window's keyboard is hidden.
+		Task? hideKeyboard = this.GetVisualTreeDescendants().OfType<InputView>().FirstOrDefault(entry => entry is Entry or Editor && entry.IsFocused)?.HideSoftInputAsync(CancellationToken.None) ?? (KeyboardShown ? PopupsHandle.HideKeyboardAsync() : null);
+		if (hideKeyboard is not null)
+		{
+			Element? page = Parent;
+			while (page is not null and not ContentPage) { page = page.Parent; }
+			KeyboardPage = page as ContentPage;
+		}
 		Closing?.Invoke(this, EventArgs.Empty);
 		Slot.InputTransparent = true;
 		_dragging = false;
 		DragZone.IsVisible = false;
 		// Hide the keyboard and wait for the page to regain its size before removing the sheet; Android can otherwise keep the shrunken layout.
 		// Do not unfocus: that can focus the page's first field and reopen the keyboard.
-		if (hideKeyboard is not null)
-		{
-			// HideSoftInputAsync can return before layout recovers, observed about 430 ms later on Android.
-			// Wait for SizeChanged; bound the wait for hardware keyboards, where the page never resizes.
-			TaskCompletionSource grown = new(TaskCreationOptions.RunContinuationsAsynchronously);
-			void OnResized(object? s, EventArgs e) { if (Host.Height > height) { grown.TrySetResult(); } }
-			Host.SizeChanged += OnResized;
-			try
-			{
-				await hideKeyboard;
-				if (Host.Height <= height) { await grown.Task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(true); }
-			}
-			catch (TimeoutException) { }
-			finally { Host.SizeChanged -= OnResized; }
-		}
+		if (hideKeyboard is not null) { await WaitForRoomAsync(hideKeyboard); }
 		await Task.WhenAll(Panel.TranslateToAsync(0, Panel.Height, 300, Easing.CubicIn), Scrim.FadeToAsync(0, 300, Easing.CubicIn));
 		Closed?.Invoke(this, EventArgs.Empty);
+	}
+
+	// Android reports the docked keyboard through the window insets, whatever field had focus. iOS keeps focus reliable.
+	internal bool KeyboardShown
+	{
+		get
+		{
+#if ANDROID
+			return Parent is View { Handler.PlatformView: Android.Views.View native } && AndroidX.Core.View.ViewCompat.GetRootWindowInsets(native)?.IsVisible(AndroidX.Core.View.WindowInsetsCompat.Type.Ime()) == true;
+#else
+			return false;
+#endif
+		}
+	}
+
+	// HideSoftInputAsync can return before layout recovers, observed about 430 ms later on Android.
+	// Wait for SizeChanged; bound the wait for hardware keyboards, where the page never resizes. Call it right after starting
+	// to hide: the height before the keyboard goes is read here.
+	internal async Task WaitForRoomAsync(Task hiding)
+	{
+		double height = Host.Height;
+		TaskCompletionSource grown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		void OnResized(object? s, EventArgs e) { if (Host.Height > height) { grown.TrySetResult(); } }
+		Host.SizeChanged += OnResized;
+		try
+		{
+			await hiding;
+			if (Host.Height <= height) { await grown.Task.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(true); }
+		}
+		catch (TimeoutException) { }
+		finally { Host.SizeChanged -= OnResized; }
 	}
 }

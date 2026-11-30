@@ -7,6 +7,8 @@ import type { Point } from './anchor';
 let term: Terminal;
 export function bindTerminal(bound: Terminal): void { term = bound; }
 
+// Unassigned background bit in the pinned xterm.js 6.0.0 cell layout; does not change colors or existing anchor tags.
+export const DOCK_CELL = 0x80000000;
 export const PLACEHOLDER = '\u{10EEEE}';
 // Include vim's default split separator (fillchars vert:|), a reverse-video column of ASCII bars.
 export const BARS = ['│', '▎', '┃', '║', '▏', '▕', '|'];
@@ -22,16 +24,17 @@ export type Area = { top: number; bottom: number; left: number; right: number };
 export type Block = Area & { text: string; chars: Char[] };
 // Read rows from buffer line `from` (the viewport by default), with column x at index x.
 // Use '' for the second half of wide cells and ' ' for empty cells. Omit trailing blanks so work scales with text, not grid width.
-export function screenRows(from = term.buffer.active.viewportY, count = term.rows): string[][] {
+export function screenRows(from = term.buffer.active.viewportY, count = term.rows, withoutDock = false): string[][] {
   const buffer = term.buffer.active;
   const reuse = buffer.getNullCell();
   const lines = (term as any)._core.buffer.lines;
   return Array.from({ length: Math.max(0, count) }, (_, row) => {
     const line = buffer.getLine(from + row);
-    const own = lines.get(from + row) as { getTrimmedLength(): number } | undefined;
+    const own = lines.get(from + row) as { getTrimmedLength(): number; _data: Uint32Array } | undefined;
     const text = line === undefined || own === undefined ? 0 : Math.min(term.cols, own.getTrimmedLength());
     const cells = new Array<string>(text);
     for (let x = 0; x < text; x++) {
+      if (withoutDock && (own!._data[x * 3 + 2] & DOCK_CELL) !== 0) { cells[x] = ' '; continue; }
       const cell = line!.getCell(x, reuse);
       // Treat image placeholders as blank: never read or highlight them.
       cells[x] = cell === undefined ? ' ' : cell.getWidth() === 0 ? '' : cell.getChars().startsWith(PLACEHOLDER) ? ' ' : cell.getChars() || ' ';

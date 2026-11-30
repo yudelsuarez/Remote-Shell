@@ -10,9 +10,10 @@ public partial class ListPicker : ContentView
 
     public sealed record Option(string Text, string Subtitle, bool Selected, bool Divider, int Height)
     {
-        public bool HasSubtitle => Subtitle.Length > 0;
+        public string SubtitleLead { get; init; } = "";
+        public bool HasSubtitle => SubtitleLead.Length > 0 || Subtitle.Length > 0;
         // The row's spoken name: the text and the subtitle, with the selected state (the check glyph is not read).
-        public string Spoken => HerdrRemote.Pages.ChipRow.Spoken(HasSubtitle ? $"{Text}, {Subtitle}" : Text, Selected)!;
+        public string Spoken => HerdrRemote.Pages.ChipRow.Spoken(HasSubtitle ? $"{Text}, {SubtitleLead}{Subtitle}" : Text, Selected)!;
     }
 
     private readonly Action<string?> _close;

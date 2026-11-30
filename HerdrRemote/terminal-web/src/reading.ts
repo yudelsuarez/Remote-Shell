@@ -6,8 +6,9 @@
 // Highlight only that sentence's tagged cells. Reading never moves the viewport.
 import type { Terminal } from '@xterm/xterm';
 import { Anchors, type Holder, type Point, type Span } from './anchor';
+import type { RowLedger } from './ledger';
 import {
-  bandAt, blockOf, bottomOf, isBlank, screenRows, splitsOf, splitsAt, stretchOf, type Area, type Block, type Char,
+  bandAt, blockOf, bottomOf, indentOf, isBlank, screenRows, splitsOf, splitsAt, stretchOf, type Area, type Block, type Char,
 } from './rows';
 
 export type ReadState = 'waiting' | 'playing' | 'paused' | 'listening';
@@ -47,6 +48,8 @@ export interface ReadingDeps {
   syncLeft(): number;
   // Exclude the cursor row from reading while the program displays its input cursor.
   cursorVisible(): boolean;
+  // The row ledger, in screen rows: where the program's fixed interface begins and whether a row still exists.
+  ledger: RowLedger;
   // Request an overlay frame unless one is already drawing.
   redraw(): void;
 }
@@ -55,6 +58,9 @@ export class Reader {
   private chain: Span[] = [];
   private readonly entries = new Map<Span, Entry>();
   private readonly bySeq = new Map<number, Span>();
+  // Native playback can skip offers. Keep its furthest admitted window even when Previous moves back.
+  private markHigh = -1;
+  private markHistory?: readonly number[];
   private readonly holder: Holder = { band: null };
   private nextSeq = 0;
   private current = 0;
@@ -82,6 +88,13 @@ export class Reader {
   private sig = new Int32Array(0);
   private sigNext = new Int32Array(0);
   private sigLen = -1;
+  // An explicit selection is read in full, including the terminal's interface.
+  private ledgerOff = false;
+  // The ledger's identity of each proven sentence's last row, and the feed whose answers were last taken.
+  private rowOf = new WeakMap<Span, object>();
+  // Interface still proves neighbouring locations, but never bounds document intake or receives a reading mark.
+  private interfaceSpans = new WeakSet<Span>();
+  private ledgerFed = -1;
   // Diagnostics for the test harness.
   stats = { passes: 0, unproven: 0, aligned: 0, ambiguous: 0, taken: 0, replaced: 0, lost: 0 };
 
@@ -179,7 +192,7 @@ export class Reader {
   // After reset, tags, markers and frame continuity are gone. Recover the chain only by aligning its band with the new frame.
   reset(): void {
     if (!this.started) { return; }
-    this.deps.anchors.forgetPlaces(this.chain);
+    this.deps.anchors.forgetPlaces([...this.bySeq.values()]);
     this.whole = true;
     this.reattachBy = performance.now() + ATTACH_MS;
     this.noHopeSince = 0;
@@ -192,14 +205,18 @@ export class Reader {
   clear(): void {
     this.disarm();
     this.dirty = false;
-    this.deps.anchors.dropAll(this.chain);
+    this.deps.anchors.dropAll([...this.bySeq.values()]);
     this.chain = [];
     this.entries.clear();
     this.bySeq.clear();
     this.holder.band = null;
-    this.started = this.detached = this.lost = this.ended = this.whole = false;
+    this.started = this.detached = this.lost = this.ended = this.whole = this.ledgerOff = false;
+    this.rowOf = new WeakMap();
+    this.interfaceSpans = new WeakSet();
     this.id = 0;
     this.nextSeq = this.current = 0;
+    this.markHigh = -1;
+    this.markHistory = undefined;
     this.state = 'waiting';
     this.outbox = [];
     this.seen.clear();
@@ -211,12 +228,28 @@ export class Reader {
     if (this.id === 0) { this.outbox.push(message); } else { this.deps.post({ ...message, id: this.id }); }
   }
 
-  setState(seq: number, state: ReadState): void {
+  setState(seq: number, state: ReadState, history?: readonly number[]): void {
     if (!this.started) { return; }
+    const high = history?.[history.length - 1] ?? seq;
+    const expired: Span[] = [];
+    if (high > this.markHigh || (high === this.markHigh && history !== undefined)) {
+      if (this.bySeq.size > this.entries.size) {
+        const first = history?.[0] ?? Math.max(0, high - KEEP_SPOKEN);
+        for (let i = 0; i <= KEEP_SPOKEN; i++) {
+          const old = this.markHistory === undefined ? this.markHigh - i : this.markHistory[this.markHistory.length - 1 - i];
+          if (old === undefined || old < 0) { break; }
+          if (old >= first) { continue; }
+          const span = this.bySeq.get(old);
+          if (span !== undefined && !this.entries.has(span)) { expired.push(span); this.bySeq.delete(old); }
+        }
+      }
+      this.markHigh = high;
+      this.markHistory = history;
+    }
     this.current = seq;
     this.state = state;
     this.refreshMarkers();
-    this.trimSpoken();
+    this.trimSpoken(expired);
     this.dirty = true;
     this.deps.redraw();
   }
@@ -226,10 +259,12 @@ export class Reader {
     this.lost = true;
     this.disarm();
     this.send({ type: 'readlost' });
-    this.deps.anchors.dropAll(this.chain);
+    this.deps.anchors.dropAll([...this.bySeq.values()]);
     this.chain = [];
     this.entries.clear();
     this.bySeq.clear();
+    this.markHigh = -1;
+    this.markHistory = undefined;
     this.deps.redraw();
   }
 
@@ -238,9 +273,9 @@ export class Reader {
   // Return visible row areas for the current sentence using its two cell tags and span length, without searching for text.
   // Return null when detached, listening, or unable to prove the sentence's current location.
   mark(): { areas: Area[]; state: ReadState } | null {
-    if (!this.started || this.detached || this.lost || this.state === 'listening') { return null; }
+    if (!this.started || this.detached || this.lost || this.state === 'listening' || this.deps.ledger.resizeWait > 0) { return null; }
     const span = this.bySeq.get(this.current);
-    if (span === undefined) { return null; }
+    if (span === undefined || this.interfaceSpans.has(span)) { return null; }
     const loc = this.deps.anchors.quick(span);
     if (loc === null) { return null; }
     const [left, right] = this.deps.anchors.panelOf(span);
@@ -260,7 +295,7 @@ export class Reader {
   // highlight only pending sentence cells. Cache areas in buffer coordinates until span locations or status change.
   // Scrolling or unrelated spinner updates only translate cached areas into viewport coordinates.
   pending(): Area[] {
-    if (!this.started || this.detached || this.lost || this.state === 'listening') { return []; }
+    if (!this.started || this.detached || this.lost || this.state === 'listening' || this.deps.ledger.resizeWait > 0) { return []; }
     const term = this.deps.term;
     const buffer = term.buffer.active;
     const sig = this.signature(term.cols, term.rows, buffer.type === 'alternate' ? 1 : 0);
@@ -286,7 +321,7 @@ export class Reader {
     let n = 3;
     for (const span of this.chain) {
       const loc = span.loc;
-      if (span.status !== 'found' || loc === null || (this.entries.get(span)?.seq ?? -1) < this.current) { continue; }
+      if (this.interfaceSpans.has(span) || span.status !== 'found' || loc === null || (this.entries.get(span)?.seq ?? -1) < this.current) { continue; }
       next[n++] = loc.first.row; next[n++] = loc.first.col; next[n++] = loc.last.row; next[n++] = loc.last.col;
       next[n++] = loc.lastWidth; next[n++] = span.left; next[n++] = span.right;
     }
@@ -300,7 +335,7 @@ export class Reader {
   private build(): Area[] {
     const anchors = this.deps.anchors;
     const out: Area[] = [];
-    const spans = this.chain.filter((s) => s.status === 'found' && s.loc !== null && (this.entries.get(s)?.seq ?? -1) >= this.current);
+    const spans = this.chain.filter((s) => !this.interfaceSpans.has(s) && s.status === 'found' && s.loc !== null && (this.entries.get(s)?.seq ?? -1) >= this.current);
     let i = 0;
     while (i < spans.length) {
       // Group consecutive sentences in one panel with no blank row between them.
@@ -407,7 +442,8 @@ export class Reader {
   }
 
   private currentSpan(): Span | null {
-    return this.bySeq.get(this.current) ?? null;
+    const span = this.bySeq.get(this.current);
+    return span !== undefined && this.entries.has(span) ? span : null;
   }
 
   private pass(): void {
@@ -422,7 +458,7 @@ export class Reader {
     if (this.whole && !quiet) { this.arm(quietAt); return; }
     this.stats.passes++;
     const anchors = this.deps.anchors;
-    const resolved = anchors.resolve(this.chain, this.holder, this.currentSpan(), this.whole);
+    const resolved = anchors.resolve(this.chain, this.holder, this.currentSpan(), this.whole, this.ledgerOff ? undefined : this.interfaceSpans);
     if (resolved.movement === 'stream') { this.stats.aligned++; }
     if (resolved.movement === 'ambiguous') { this.stats.ambiguous++; }
     if (resolved.found > 0) {
@@ -434,6 +470,32 @@ export class Reader {
     if (gone.length > 0) {
       this.chain = this.chain.filter((s) => s.status !== 'gone');
       for (const span of gone) { this.forget(span); }
+    }
+    // A proven sentence takes the ledger's identity of its last row when it is taken and again once per feed. A sentence
+    // whose row the ledger saw vanish, and that the anchors cannot prove any more, was a line the program replaced (a
+    // tool-progress line, a status label): it leaves the chain instead of blocking it. Its cells are proven gone; no copy
+    // is accepted by this. Both answers come from the last feed without reading cells.
+    const ledger = this.deps.ledger;
+    if (!this.ledgerOff && !this.whole) {
+      // The first pass that sees a feed's rows unchanged on screen.
+      const fed = ledger.fresh && ledger.fed !== this.ledgerFed;
+      if (fed) { this.ledgerFed = ledger.fed; }
+      const dead = new Set<Span>();
+      for (const span of this.chain) {
+        if (span.status === 'found' && fed) { this.identify(span); }
+        const row = this.rowOf.get(span);
+        if (row === undefined) { continue; }
+        if (fed && ledger.isInterface(row) && this.interfaceOnly(span)) {
+          this.interfaceSpans.add(span);
+        } else if (span.status === 'unproven' && ledger.gone(row)) {
+          dead.add(span);
+        }
+      }
+      if (dead.size > 0 && dead.size < this.chain.length) {
+        anchors.dropAll([...dead]);
+        this.chain = this.chain.filter((s) => !dead.has(s));
+        for (const span of dead) { this.forget(span); }
+      }
     }
     if (!anchors.hope(this.chain)) {
       this.stats.unproven++;
@@ -463,7 +525,7 @@ export class Reader {
   private replaceRewritten(changed: Span[]): void {
     for (const span of changed) {
       const was = span.was;
-      if (was === null || span.status !== 'unproven') { continue; }
+      if (this.interfaceSpans.has(span) || was === null || span.status !== 'unproven') { continue; }
       const cells = this.deps.anchors.cells(was.first.row, was.last.row, span.left, span.right);
       if (cells.length === 0) { continue; }
       const index = this.chain.indexOf(span);
@@ -490,6 +552,7 @@ export class Reader {
     let last: Span | null = null;
     let open = 0;
     for (const span of this.chain) {
+      if (this.interfaceSpans.has(span)) { continue; }
       if (span.status === 'found') {
         if (last !== null && open === 0) { regions.push({ after: last, before: span }); }
         last = span;
@@ -519,6 +582,9 @@ export class Reader {
         // A floating element may hide the rest of an unfinished sentence immediately above it.
         // Wait until the sentence continues past the element or ends before accepting it whole.
         if (found.barrier && !c.terminal && i === found.list.length - 1 && found.barrierRow - c.last.row <= 1) { continue; }
+        // A repaint can leave only the last occupied row of a previously split sentence between two accepted spans.
+        // That dangling continuation is not a complete piece and must not stall the later, independently proven tail.
+        if (region.before !== null && !c.terminal && c.first.row === region.after.loc!.last.row && c.last.row === c.first.row && this.entries.get(region.after)?.continues) { continue; }
         const since = seenNow.get(c.key)!;
         const lastOfTail = region.before === null && i === found.list.length - 1 && !found.barrier;
         const needed = lastOfTail && !c.terminal ? OPEN_MS : SETTLE_MS;
@@ -556,11 +622,35 @@ export class Reader {
     if (span === null) { return null; }
     const index = after === null ? 0 : this.chain.indexOf(after) + 1;
     this.chain.splice(index, 0, span);
+    if (this.deps.ledger.fresh) { this.identify(span); }
     const entry = { seq: this.nextSeq++, text: c.text, continues: c.continues };
     this.entries.set(span, entry);
     this.bySeq.set(entry.seq, span);
     if (before !== null) { anchors.regap(before, span); }
     return span;
+  }
+
+  // Record the ledger's identity of a proven sentence's last row; call only while the ledger is fresh.
+  private identify(span: Span): void {
+    const baseY = this.deps.term.buffer.active.baseY;
+    if (span.loc === null || span.loc.last.row < baseY) { return; }
+    const row = this.deps.ledger.identity(span.loc.last.row - baseY, span.left);
+    if (row !== null) { this.rowOf.set(span, row); }
+  }
+
+  // The cached last row is proven interface. Never use stale screen positions to classify the rest of a sentence.
+  private interfaceOnly(span: Span): boolean {
+    const loc = span.loc ?? span.was;
+    if (loc === null) { return false; }
+    if (loc.first.row === loc.last.row) { return true; }
+    if (span.status !== 'found' || span.loc === null) { return false; }
+    const base = this.deps.term.buffer.active.baseY;
+    const ledger = this.deps.ledger;
+    for (let y = loc.first.row; y < loc.last.row; y++) {
+      const row = ledger.identity(y - base, span.left);
+      if (row === null || !ledger.isInterface(row)) { return false; }
+    }
+    return true;
   }
 
   private forget(span: Span): void {
@@ -574,19 +664,27 @@ export class Reader {
     const anchors = this.deps.anchors;
     for (const span of this.chain) {
       const seq = this.entries.get(span)?.seq ?? -1;
-      if (seq >= this.current - KEEP_SPOKEN && seq <= this.current + MARKERS_AHEAD) { anchors.ensureMarker(span); } else { anchors.dropMarker(span); }
+      if ((seq >= this.current - KEEP_SPOKEN && seq <= this.current + MARKERS_AHEAD) || this.markHistory?.includes(seq)) { anchors.ensureMarker(span); } else { anchors.dropMarker(span); }
     }
   }
 
-  // Retain the 16 most recently spoken spans and every unspoken span; release older ones.
-  private trimSpoken(): void {
+  // Retain the 16 most recently spoken spans and every unspoken span; release older ones. Expired playback marks
+  // are released in the same tag scan.
+  private trimSpoken(released: Span[] = []): void {
     const spoken = this.chain.filter((s) => (this.entries.get(s)?.seq ?? Infinity) < this.current);
-    if (spoken.length <= KEEP_SPOKEN) { return; }
+    if (spoken.length <= KEEP_SPOKEN) { this.deps.anchors.dropAll(released); return; }
     spoken.sort((a, b) => this.entries.get(b)!.seq - this.entries.get(a)!.seq);
     const drop = spoken.slice(KEEP_SPOKEN);
-    this.deps.anchors.dropAll(drop);
     this.chain = this.chain.filter((s) => !drop.includes(s));
-    for (const span of drop) { this.forget(span); }
+    // All of these retire from intake. Only a retained playback mark still owns its original cell tags.
+    const history = this.markHistory;
+    const expired = history === undefined ? drop : drop.filter((span) => {
+      if (!history.includes(this.entries.get(span)!.seq)) { return true; }
+      this.entries.delete(span);
+      return false;
+    });
+    this.deps.anchors.dropAll(released.concat(expired));
+    for (const span of expired) { this.forget(span); }
   }
 
   // ---- the sentences of the terminal ----------------------------------------------------------------------------------------------
@@ -602,6 +700,16 @@ export class Reader {
     let barrierRow = -1;
     const lastRow = Math.min(until === null ? buffer.length - 1 : until.row, buffer.length - 1);
     const cursor = this.deps.cursorVisible() ? buffer.baseY + buffer.cursorY : -1;
+    // Nothing at or below the first row the ledger proved to be the program's standing interface is read now; it is read
+    // once a carry proves it moved. Carried interface rows are skipped even in scrollback.
+    const ledger = this.deps.ledger;
+    const col = Math.max(0, after.col);
+    if (first) { this.ledgerOff = until !== null; }
+    let floor = Number.MAX_SAFE_INTEGER;
+    if (!this.ledgerOff) {
+      const bar = ledger.barrier(Math.max(0, after.row - buffer.baseY), col);
+      if (bar >= 0) { floor = buffer.baseY + bar; }
+    }
     let panelLeft = -1;
     let panelRight = term.cols;
     let panelTop = 0;
@@ -611,25 +719,16 @@ export class Reader {
     while (from <= lastRow && list.length < limit && !barrier) {
       let to = alt ? term.rows - 1 : Math.min(lastRow, from + CHUNK_ROWS - 1);
       to = Math.min(to, lastRow);
-      const rows = screenRows(from, to - from + 1);
+      const rows = screenRows(from, to - from + 1, !this.ledgerOff);
       // A split needs four bars: keep three rows of context on both sides of an intake chunk.
       const contextFrom = Math.max(0, from - 3);
-      const splits = splitsOf(screenRows(contextFrom, Math.min(buffer.length - 1, to + 3) - contextFrom + 1))
+      const context = screenRows(contextFrom, Math.min(buffer.length - 1, to + 3) - contextFrom + 1);
+      const splits = splitsOf(context)
         .map((split) => ({ ...split, top: split.top + contextFrom - from, bottom: split.bottom + contextFrom - from }));
-      // Blank cells outside the requested bounds, including the visible input cursor's row.
-      for (let i = 0; i < rows.length; i++) {
-        const row = from + i;
-        const blank = row < after.row || row > (until?.row ?? Number.MAX_SAFE_INTEGER) || row === cursor;
-        const cells = rows[i];
-        for (let x = 0; x < cells.length; x++) {
-          if (blank || (row === after.row && x <= after.col) || (until !== null && row === until.row && x >= until.col)) { cells[x] = ' '; }
-        }
-      }
       // Keep the starting cell's panel columns across every chunk.
       if (panelLeft < 0) {
         const startRow = Math.max(0, Math.min(rows.length - 1, after.row - from));
         const xs = splits.filter((s) => s.top <= startRow && startRow <= s.bottom).map((s) => s.x).sort((a, b) => a - b);
-        const col = Math.max(0, after.col);
         panelLeft = Math.max(-1, ...xs.filter((x) => x < col)) + 1;
         panelRight = Math.min(term.cols, ...xs.filter((x) => x > col));
         const stretch = stretchOf(splits, startRow, rows.length);
@@ -641,6 +740,29 @@ export class Reader {
         const startRow = Math.max(0, after.row - from);
         for (let row = startRow; row < rows.length; row++) {
           if (splitsAt(splits, row).join(',') !== panelSplits) { panelBottom = from + row - 1; break; }
+        }
+      }
+      // A box needs a left edge as well as a right edge. A right-aligned fragment alone at a dock cutoff
+      // is floating over the next boxed row, not continuing the preceding table text.
+      let floated = -1;
+      const edge = floor - contextFrom - 1;
+      if (edge > 0 && edge < context.length && floor - 1 <= panelBottom) {
+        const boxed = context[edge - 1].slice(panelLeft, panelRight).join('').trimEnd();
+        const trailer = context[edge].slice(panelLeft, panelRight).join('').trimEnd();
+        if (/^\s*[│┃├┠┝].*[│┃┤┨┥]$/u.test(boxed) && !isBlank(trailer) && !/^[│┃├┠┝]/u.test(trailer.trimStart()) && trailer.length === boxed.length) {
+          const inside = boxed.slice(indentOf(boxed) + 1, -1);
+          const textEnd = isBlank(inside) ? indentOf(boxed) + 1 : boxed.slice(0, -1).trimEnd().length;
+          if (indentOf(trailer) >= textEnd) { floated = floor - 1; }
+        }
+      }
+      // Blank cells outside the requested bounds, at the visible input cursor's row, at and below the ledger's barrier, or on
+      // interface rows the ledger saw carried away.
+      for (let i = 0; i < rows.length; i++) {
+        const row = from + i;
+        const cells = rows[i];
+        const blank = row < after.row || row > (until?.row ?? Number.MAX_SAFE_INTEGER) || row === cursor || row >= floor || row === floated || (!this.ledgerOff && row >= buffer.baseY && ledger.moved(row - buffer.baseY, col));
+        for (let x = 0; x < cells.length; x++) {
+          if (blank || (row === after.row && x <= after.col) || (until !== null && row === until.row && x >= until.col)) { cells[x] = ' '; }
         }
       }
       // Stop at floating elements; exclude background bands such as user messages and input boxes from speech.

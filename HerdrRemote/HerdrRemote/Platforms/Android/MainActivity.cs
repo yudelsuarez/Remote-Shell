@@ -4,7 +4,6 @@ using Android.Content.PM;
 using Android.OS;
 using AndroidX.Activity.Result;
 using AndroidX.Activity.Result.Contract;
-using HerdrRemote.Services;
 using Popups;
 
 namespace HerdrRemote;
@@ -26,14 +25,12 @@ public class MainActivity : MauiAppCompatActivity
 	private AppShell? PaneOwner => Microsoft.Maui.Controls.Application.Current?.Windows
 		.FirstOrDefault(window => ReferenceEquals(window.Handler?.PlatformView, this))?.Page as AppShell;
 
-	// Notification taps arrive in OnCreate on a cold start and OnNewIntent when the SingleTask activity is running.
 	protected override void OnCreate(Bundle? savedInstanceState)
 	{
 		base.OnCreate(savedInstanceState);
 		_requestInFlight = savedInstanceState?.GetBoolean(BatteryPendingResult) == true;
 		// Always register in this order, before STARTED, so AndroidX can deliver a recreated Activity's pending result.
 		_batteryRequest = RegisterForActivityResult(new ActivityResultContracts.StartActivityForResult(), new BatteryResult(this));
-		OpenPane(Intent);
 	}
 
 	private sealed class BatteryResult(MainActivity activity) : Java.Lang.Object, IActivityResultCallback
@@ -57,6 +54,16 @@ public class MainActivity : MauiAppCompatActivity
 	{
 		base.OnPostResume();
 		_resumed = true;
+		// A notification tap reaches the running activity through NotificationActivity; App waits for the shell when it is not
+		// loaded yet.
+		if (CanRequest)
+		{
+			switch (NotificationActivity.TakeRoute())
+			{
+				case NotificationActivity.Route.Reader: App.OpenReaderFromMedia(); break;
+				case NotificationActivity.Route.Pane pane: _ = App.OpenPaneFromNotification(pane.PaneId, pane.Machine); break;
+			}
+		}
 		AdvanceBatteryOnboarding();
 	}
 
@@ -216,23 +223,6 @@ public class MainActivity : MauiAppCompatActivity
 	private void NoticeLoaded(object? sender, EventArgs e) => AdvanceBatteryOnboarding();
 	private void NoticeNavigated(object? sender, ShellNavigatedEventArgs e) => AdvanceBatteryOnboarding();
 	private void NoticeChildRemoved(object? sender, ElementEventArgs e) => AdvanceBatteryOnboarding();
-
-	protected override void OnNewIntent(Intent? intent)
-	{
-		base.OnNewIntent(intent);
-		OpenPane(intent);
-	}
-
-	private static void OpenPane(Intent? intent)
-	{
-		if (intent?.Action == ReadingService.ContentAction)
-		{
-			intent.SetAction(null);
-			App.OpenReaderFromMedia();
-			return;
-		}
-		if (intent?.GetStringExtra(AgentNotifier.PaneExtra) is { } paneId) { _ = App.OpenPaneFromNotification(paneId, intent.GetStringExtra(AgentNotifier.MachineExtra)); }
-	}
 
 	// Clear EditText focus before services are disposed. Otherwise Android's onDestroy triggers MAUI's
 	// ViewHandler.OnPlatformViewFocusChange -> InputView.MapIsFocused and throws ObjectDisposedException.

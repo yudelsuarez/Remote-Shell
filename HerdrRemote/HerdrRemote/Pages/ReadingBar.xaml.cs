@@ -97,12 +97,13 @@ public partial class ReadingBar : ContentView
 	{
 		epoch = _interactionEpoch;
 		generation = _session.Generation;
-		return Live && _shown?.Item1 == generation;
+		return Live && (_session.PlaybackReady || _session.CanContinue) && _shown?.Item1 == generation;
 	}
 
 	private void Show()
 	{
 		if (!Live) { return; }
+		if (_session.IsReading && !_session.PlaybackReady) { IsVisible = false; _shown = null; return; }
 		if (!_session.IsPreview && _session.TakeError() is { } error) { _ = BusyRunner.Show("Read", error); }
 		if (_session.IsPreview || (!_session.IsReading && !_session.CanContinue)) { IsVisible = false; _shown = null; return; }
 		var state = (_session.Generation, _session.Phase, _session.Sentence, _session.SentenceCount,

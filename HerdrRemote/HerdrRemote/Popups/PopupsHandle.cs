@@ -60,13 +60,14 @@ public static partial class PopupsHandle
     // A bottom sheet: the page dimmed, a card panel that slides up from the bottom (the same custom animation on both platforms) and rises above
     // the soft keyboard (the page root's bottom safe area carries the keyboard, App.ApplyKeyboardSafeArea). Body builds the sheet's content from
     // the close callback; the result is what the body closes with, Dismissed when the dimmed page is tapped, null when no sheet could show.
-    public static Task<T?> PopBottomSheetAsync<T>(Func<Action<T?>, ContentView> Body, T? Dismissed = default, Func<ContentPage, Layout, bool>? CanInsert = null)
+    // A sheet closed with the keyboard up lowers it again once the sheet is off its page, if that page is still showing.
+    public static async Task<T?> PopBottomSheetAsync<T>(Func<Action<T?>, ContentView> Body, T? Dismissed = default, Func<ContentPage, Layout, bool>? CanInsert = null)
     {
         T? result = Dismissed;
         BottomSheet? sheet = null;
-        return ShowAsync<BottomSheet, T>(
-            () => sheet = new BottomSheet(Body(answer => sheet!.Close(() => result = answer))),
-            (_, finish) => sheet!.Closed += (_, _) => finish(result), canInsert: CanInsert);
+        T? answer = await ShowAsync<BottomSheet, T>(() => sheet = new BottomSheet(Body(answer => sheet!.Close(() => result = answer))), (_, finish) => sheet!.Closed += (_, _) => finish(result), canInsert: CanInsert);
+        if (sheet?.KeyboardPage is { } page && ReferenceEquals(GetCurrentPage(), page)) { await HideKeyboardAsync(); }
+        return answer;
     }
 
     // The one host of every popup: one popup of its type at a time (a second request resolves default = Cancel, as does a page without a layout, so a
