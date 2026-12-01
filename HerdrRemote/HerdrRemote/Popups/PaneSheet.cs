@@ -14,9 +14,9 @@ namespace Popups;
 // Arrange.CanClosePane controls whether Close pane is available.
 public sealed class PaneSheet : ContentView
 {
-	public enum Act { Open, Find, Close, More, Tab, SplitRight, SplitDown }
+	public enum Act { Open, Find, Close, More, Tab, SplitRight, SplitDown, Move }
 
-	// Open: Value = the pane to show; Tab: Value = the tab whose menu was asked; Find, Close, More, SplitRight, SplitDown: this pane.
+	// Open: Value = the pane to show; Tab: Value = the tab whose menu was asked; Find, Close, More, SplitRight, SplitDown, Move: this pane.
 	public sealed record Pick(Act Act, string Value);
 
 	private readonly Action<Pick?> _close;
@@ -62,6 +62,7 @@ public sealed class PaneSheet : ContentView
 			acts.Add(("", i18n.Translate("Split right"), false, Act.SplitRight));
 			acts.Add(("", i18n.Translate("Split down"), false, Act.SplitDown));
 		}
+		if (Arrangement.CanMove(pane.Address)) { acts.Add(("", i18n.Translate("Move"), false, Act.Move)); }
 		acts.Add(("", i18n.Translate("Find"), false, Act.Find));
 		if (canClose) { acts.Add(("", i18n.Translate("Close pane"), true, Act.Close)); }
 		Grid buttons = new() { Style = App.Res<Style>("PSheet.Acts") };

@@ -30,7 +30,11 @@ internal sealed class LayoutMap : AbsoluteLayout
 	}
 
 	// The large map: name(address) is a live piece's label; tapped gets the address of the live piece tapped.
-	public LayoutMap(JsonObject root, IReadOnlySet<string> live, string on, Func<string, string> name, Action<string> tapped)
+	public LayoutMap(JsonObject root, IReadOnlySet<string> live, string on, Func<string, string> name, Action<string> tapped) : this(root, cell => cell.Terminal is { } t && live.Contains(t) ? name(t) : null, cell => cell.Terminal is { } t && t == on && live.Contains(t), cell => cell.Terminal is { } t && live.Contains(t), cell => tapped(cell.Terminal!)) { }
+
+	// The large map with its rules given per piece: label (null: none), on (filled), pickable (a button that calls tapped). A piece
+	// neither on nor pickable is dim and takes no tap.
+	public LayoutMap(JsonObject root, Func<LayoutCell, string?> label, Func<LayoutCell, bool> on, Func<LayoutCell, bool> pickable, Action<LayoutCell> tapped)
 	{
 		Style = App.Res<Style>("Map.Large");
 		Label probe = new() { Style = App.Res<Style>("Map.PieceText"), Text = "…", Opacity = 0, InputTransparent = true };
@@ -47,28 +51,26 @@ internal sealed class LayoutMap : AbsoluteLayout
 		probe.SizeChanged += (_, _) => labelled.ForEach(l => Fit(l.Piece, l.Text));
 		foreach (LayoutCell cell in HerdrLayout.Map(root))
 		{
-			bool isLive = cell.Terminal is { } address && live.Contains(address);
-			bool isOn = isLive && cell.Terminal == on;
-			Border piece = new() { Style = App.Res<Style>(isOn ? "Map.PieceOn" : isLive ? "Map.Piece" : "Map.PieceDim") };
-			if (isLive)
+			bool isOn = on(cell);
+			bool canPick = pickable(cell);
+			Border piece = new() { Style = App.Res<Style>(isOn ? "Map.PieceOn" : canPick ? "Map.Piece" : "Map.PieceDim") };
+			if (label(cell) is { } text && (isOn || canPick))
 			{
-				string pane = cell.Terminal!;
-				string label = name(pane);
-				Label text = new() { Style = App.Res<Style>(isOn ? "Map.PieceTextOn" : "Map.PieceText"), Text = label };
-				piece.Content = text;
-				labelled.Add((piece, text));
-				piece.SizeChanged += (_, _) => Fit(piece, text);
-				SemanticProperties.SetDescription(piece, label);
+				Label shown = new() { Style = App.Res<Style>(isOn ? "Map.PieceTextOn" : "Map.PieceText"), Text = text };
+				piece.Content = shown;
+				labelled.Add((piece, shown));
+				piece.SizeChanged += (_, _) => Fit(piece, shown);
+				SemanticProperties.SetDescription(piece, text);
 				AutomationProperties.SetIsInAccessibleTree(piece, true);
+			}
+			else { AutomationProperties.SetIsInAccessibleTree(piece, false); }
+			if (canPick)
+			{
 				TapGestureRecognizer tap = new();
-				tap.Tapped += (_, _) => tapped(pane);
+				tap.Tapped += (_, _) => tapped(cell);
 				piece.GestureRecognizers.Add(tap);
 			}
-			else
-			{
-				piece.InputTransparent = true;
-				AutomationProperties.SetIsInAccessibleTree(piece, false);
-			}
+			else { piece.InputTransparent = true; }
 			Place(piece, cell);
 		}
 	}

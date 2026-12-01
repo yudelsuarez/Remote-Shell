@@ -31,7 +31,8 @@ necesita, lee o escucha la respuesta, dicta el siguiente prompt y envíalo.
   vivo (trabajando, listo, te necesita). Te avisa cuando un agente termina o te pide algo,
   mientras la app está abierta o lleva poco en segundo plano.
 - **Tus paneles como los dejaste.** Un mapa con la distribución de cada tab. Toca un panel para abrirlo, desliza al siguiente,
-  abre una terminal nueva o un agente nuevo en cualquier space.
+  abre una terminal nueva o un agente nuevo en cualquier space. Reorganiza desde el teléfono: mueve un panel a otro tab o space,
+  al lado de otro panel, o sácalo de su space.
 - **Una terminal de verdad.** Terminal a todo color con barra de teclas (Esc, Tab, Ctrl, flechas), un D-pad flotante con
   esquinas configurables, tus propios atajos y soporte para teclado físico.
 - **Imágenes dentro de la terminal.** Cuando un agente muestra una imagen, aparece ahí mismo. Tócala para verla en pantalla

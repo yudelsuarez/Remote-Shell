@@ -33,6 +33,10 @@ internal sealed class CoreApi(CoreConnection connection)
 	public Task<JsonNode?> LabelAsync(string terminal, string key, string value, CancellationToken ct) =>
 		connection.CallAsync("terminal.label", new JsonObject { ["terminal"] = terminal, ["labels"] = new JsonObject { [key] = value } }, ct);
 
+	// Set whether a live terminal restarts as a shell after loss (the machine keeps a terminal while a pane shows it).
+	public Task<JsonNode?> KeepAsync(string terminal, bool keep, CancellationToken ct) =>
+		connection.CallAsync("terminal.keep", new JsonObject { ["terminal"] = terminal, ["keep"] = keep }, ct);
+
 	// Subscribe to a snapshot of all terminals, including added machines, and their subsequent changes. CoreEvents consumes the stream.
 	public async Task<(CoreStream Stream, JsonObject Snapshot)> SubscribeAsync(CancellationToken ct)
 	{
@@ -121,8 +125,7 @@ internal sealed class CoreApi(CoreConnection connection)
 	public async Task<string> PutAsync(string terminal, Stream source, string name, CancellationToken ct)
 	{
 		const int limit = 8 * 1024 * 1024;
-		bool Has(string name) => connection.Hello["methods"] is JsonArray methods
-			&& methods.Any(method => method?.GetValue<string>() == name);
+		bool Has(string name) => connection.Hello["methods"] is JsonArray methods && methods.Any(method => method?.GetValue<string>() == name);
 		bool chunked = Has("terminal.put_begin") && Has("terminal.put_chunk") && Has("terminal.put_finish") && Has("terminal.put_abort");
 		if (!chunked && !Has("terminal.put"))
 		{
@@ -139,11 +142,8 @@ internal sealed class CoreApi(CoreConnection connection)
 		}
 		ct.ThrowIfCancellationRequested();
 		int size = (int)data.Length;
-		JsonNode? result = chunked
-			? await PutChunksAsync(terminal, data.GetBuffer(), size, name, ct).ConfigureAwait(false)
-			: await PutLegacyAsync(terminal, data.GetBuffer(), size, name, ct).ConfigureAwait(false);
-		if (result?["path"]?.GetValue<string>() is not { Length: > 0 } path || path.Any(char.IsControl)
-			|| result["bytes"]?.GetValue<long>() != size)
+		JsonNode? result = chunked ? await PutChunksAsync(terminal, data.GetBuffer(), size, name, ct).ConfigureAwait(false) : await PutLegacyAsync(terminal, data.GetBuffer(), size, name, ct).ConfigureAwait(false);
+		if (result?["path"]?.GetValue<string>() is not { Length: > 0 } path || path.Any(char.IsControl) || result["bytes"]?.GetValue<long>() != size)
 		{
 			throw new InvalidDataException("Herdr returned an invalid attachment.");
 		}
@@ -189,8 +189,7 @@ internal sealed class CoreApi(CoreConnection connection)
 			// The connection owns the transfer; abort also covers a begin whose reply was lost or canceled.
 			try
 			{
-				await connection.CallAsync("terminal.put_abort", new JsonObject { ["transfer"] = transfer }, CancellationToken.None)
-					.ConfigureAwait(false);
+				await connection.CallAsync("terminal.put_abort", new JsonObject { ["transfer"] = transfer }, CancellationToken.None).ConfigureAwait(false);
 			}
 			catch (Exception ex) { Debug.WriteLine($"[Core] attachment abort: {ex.GetType().Name}"); }
 			throw;

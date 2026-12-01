@@ -70,8 +70,7 @@ public partial class ConnectionCard : ContentView
 		CardButton retry = new("retry", "Try again");
 		CardButton edit = new("edit", "Edit connection");
 		CardButton disconnect = new("disconnect", "Disconnect");
-		Look look = !setUp
-			? new("Info", "", "Connect to your machine", "Turn on SSH on the machine (on a Mac: Remote Login), then enter its address and your user.", [new("setup", "Set up")])
+		Look look = !setUp ? new("Info", "", "Connect to your machine", "Turn on SSH on the machine (on a Mac: Remote Login), then enter its address and your user.", [new("setup", "Set up")])
 			: state switch
 			{
 				SessionState.Connected => new("Ok", "", "Connected to {0}", "", [disconnect]),

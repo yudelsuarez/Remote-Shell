@@ -137,14 +137,11 @@ internal sealed class CoreConnection : IAsyncDisposable
 
 	// Concurrent JSON-RPC calls on channel 0. Throws CoreRpcException with the core's kind and hint,
 	// CoreLostException on connection loss, or TimeoutException after the deadline.
-	public async Task<JsonNode?> CallAsync(string method, JsonObject? parameters, CancellationToken ct, TimeSpan? timeout = null,
-		JsonSerializerOptions? json = null) =>
-		(await CallAsync(method, parameters, false, timeout ?? CallTimeout, ct, json).ConfigureAwait(false)).Result;
+	public async Task<JsonNode?> CallAsync(string method, JsonObject? parameters, CancellationToken ct, TimeSpan? timeout = null, JsonSerializerOptions? json = null) => (await CallAsync(method, parameters, false, timeout ?? CallTimeout, ct, json).ConfigureAwait(false)).Result;
 
 	// Stream-opening RPC (terminal.attach or events.subscribe). The reply precedes the stream's first frame.
 	// Register the stream while reading that reply so no subsequent frame is unrouted.
-	internal async Task<Reply> CallAsync(string method, JsonObject? parameters, bool opensStream, TimeSpan timeout, CancellationToken ct,
-		JsonSerializerOptions? json = null)
+	internal async Task<Reply> CallAsync(string method, JsonObject? parameters, bool opensStream, TimeSpan timeout, CancellationToken ct, JsonSerializerOptions? json = null)
 	{
 		long id = Interlocked.Increment(ref _lastId);
 		Waiter waiter = new(method, new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously), opensStream);

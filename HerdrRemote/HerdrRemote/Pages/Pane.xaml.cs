@@ -645,6 +645,9 @@ public partial class Pane : ContentPage, IQueryAttributable
 				case PaneSheet.Act.SplitDown:
 					await HerdrRemote.Pages.Arrange.AskAsync(host, new ArrangeAsk(AskKind.SplitDown, Address: address));
 					break;
+				case PaneSheet.Act.Move:
+					await HerdrRemote.Pages.Arrange.AskAsync(host, new ArrangeAsk(AskKind.Move, Address: address));
+					break;
 			}
 		}
 		catch (Exception ex)

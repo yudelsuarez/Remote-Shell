@@ -7,6 +7,8 @@ namespace HerdrRemote.Pages;
 public partial class DictationDraft : ContentView
 {
 	private const int LiveTail = 280;
+	// Characters kept after the caret mark when dictation resumes inside the text.
+	private const int LiveAfter = 60;
 	private bool _setting;
 	private DictationState _state = DictationState.Closed;
 	private readonly Thickness _cardPadding;
@@ -78,7 +80,7 @@ public partial class DictationDraft : ContentView
 		if (state == DictationState.Closed) { return; }
 		bool listening = state == DictationState.Listening;
 		bool transcribing = state == DictationState.Transcribing;
-		Lbl_State.Text = listening ? i18n.Translate("Listening…") : transcribing ? i18n.Translate("Transcribing…") : "";
+		Lbl_State.Text = listening ? i18n.Translate("Listening…") : transcribing ? i18n.Translate("Transcribing…") : i18n.Translate("Editing — tap the mic to keep dictating");
 		Meter.IsVisible = listening;
 		Lbl_Time.IsVisible = listening;
 		if (listening)
@@ -96,7 +98,7 @@ public partial class DictationDraft : ContentView
 		string text = session.Text;
 		LiveBox.IsVisible = listening || transcribing;
 		Field.IsVisible = !LiveBox.IsVisible;
-		if (listening) { ShowLive(text, session.LiveSpan); }
+		if (listening) { ShowLive(text, session.LiveSpan, session.InsertAt); }
 		else if (!transcribing && Field.Text != text)
 		{
 			_setting = true;
@@ -124,20 +126,28 @@ public partial class DictationDraft : ContentView
 		}
 	}
 
-	// Show only the last LiveTail characters, with committed text in the normal ink and live text lighter.
-	private void ShowLive(string text, (int Start, int Length) live)
+	// Show at most LiveTail characters around the point where the words go (at): committed text in the normal ink, live text
+	// lighter, then a caret mark at that point, then the text that was after the caret when dictation resumed.
+	private void ShowLive(string text, (int Start, int Length) live, int at)
 	{
-		int from = Math.Max(0, text.Length - LiveTail);
+		at = Math.Clamp(at, 0, text.Length);
+		int from = Math.Clamp(at - (LiveTail - LiveAfter), 0, Math.Max(0, text.Length - LiveTail));
+		int to = Math.Min(text.Length, from + LiveTail);
+		int split = Math.Clamp(live.Length == 0 ? at : live.Start, from, at);
 		FormattedString formatted = new();
 		if (from > 0) { formatted.Spans.Add(new Span { Text = "…" }); }
-		int split = Math.Clamp(live.Length == 0 ? text.Length : live.Start, from, text.Length);
 		if (split > from) { formatted.Spans.Add(new Span { Text = text[from..split] }); }
-		if (split < text.Length)
+		if (split < at)
 		{
-			Span light = new() { Text = text[split..] };
+			Span light = new() { Text = text[split..at] };
 			light.SetAppThemeColor(Span.TextColorProperty, App.Res<Color>("Ink3"), App.Res<Color>("Ink3Dark"));
 			formatted.Spans.Add(light);
 		}
+		Span caret = new() { Text = "\u258F" };
+		caret.SetAppThemeColor(Span.TextColorProperty, App.Res<Color>("Acc"), App.Res<Color>("AccDark"));
+		formatted.Spans.Add(caret);
+		if (to > at) { formatted.Spans.Add(new Span { Text = text[at..to] }); }
+		if (to < text.Length) { formatted.Spans.Add(new Span { Text = "…" }); }
 		Lbl_Live.FormattedText = formatted;
 	}
 

@@ -92,8 +92,7 @@ internal sealed class HerdrCreate(CoreApi api, HerdrAgents agents, bool windows)
 			string executable = facts[0].TrimEnd('\r');
 			// A forward slash prevents terminal.run from treating the executable as a template name.
 			if (!RemotePath.IsWindows(executable) || !executable.Contains('/')) { throw new InvalidDataException("The machine reported no PowerShell path."); }
-			return facts is [_, { Length: > 0 } profile] ? new ShellFacts(executable, profile)
-				: throw new InvalidDataException("The machine reported no home folder.");
+			return facts is [_, { Length: > 0 } profile] ? new ShellFacts(executable, profile) : throw new InvalidDataException("The machine reported no home folder.");
 		}
 		string[] lines = result.Out.Split('\n');
 		string shell = lines[0].Trim();
@@ -105,9 +104,7 @@ internal sealed class HerdrCreate(CoreApi api, HerdrAgents agents, bool windows)
 	internal async Task<List<string>?> ListFoldersAsync(string dir, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
-		CoreExec result = windows
-			? await api.ExecAsync(WindowsArgv(WindowsBrowse), null, 10, ct, Encoding.UTF8.GetBytes(dir)).ConfigureAwait(false)
-			: await api.ExecAsync(["sh", "-c", BrowseScript, "browse", dir], null, 10, ct).ConfigureAwait(false);
+		CoreExec result = windows ? await api.ExecAsync(WindowsArgv(WindowsBrowse), null, 10, ct, Encoding.UTF8.GetBytes(dir)).ConfigureAwait(false) : await api.ExecAsync(["sh", "-c", BrowseScript, "browse", dir], null, 10, ct).ConfigureAwait(false);
 		return result.Code == 0 ? [.. result.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries)] : null;
 	}
 

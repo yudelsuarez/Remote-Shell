@@ -31,7 +31,8 @@ read or listen to the answer, dictate the next prompt, and send it back.
   (working, done, needs you). Get a notification when an agent finishes or asks for you
   while the app is open or recently in the background.
 - **Your panes as you left them.** A map of each tab's layout. Tap a pane to open it, swipe to the next one, start a new
-  terminal or a new agent in any space.
+  terminal or a new agent in any space. Rearrange from the phone: move a pane to another tab or space, beside another pane,
+  or out of its space.
 - **A real terminal.** Full-color terminal with a key bar (Esc, Tab, Ctrl, arrows), a floating D-pad with programmable corners,
   your own shortcuts, and hardware keyboard support.
 - **Images inside the terminal.** When an agent shows an image, it appears inline. Tap it to open it full screen, zoom in, draw

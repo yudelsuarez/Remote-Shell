@@ -51,10 +51,13 @@ const SPAN_CHARS = 64;
 const KNOB_PX = 18;
 // At most three links in one menu: more would push Read and Copy out of the phone's edit menu.
 const LINK_LIMIT = 3;
+// The longest link read past the screen's edges: 2,048 characters (browsers and servers commonly stop near 2,000), each up to two
+// cells wide.
+const LINK_CELLS = 2048 * 2;
 const NO_LINKS: string[] = [];
-// A web link runs while its characters can be part of an address (RFC 3986 characters, plus letters and digits of any script);
-// a space, an ellipsis, a box border or other punctuation ends it.
-const LINK_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%\p{L}\p{N}]+/gu;
+// A web link runs while its characters can be part of an address (RFC 3986 characters, plus letters, their combining marks and
+// digits of any script); a space, an ellipsis, a box border or other punctuation ends it.
+const LINK_PATTERN = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%\p{L}\p{M}\p{N}]+/gu;
 
 export class Selection {
   private start: Point | null = null;
@@ -507,14 +510,24 @@ export class Selection {
   }
 
   // Every web link on the visible rows, with its first and last cells. A row that ends in a character at its last column runs
-  // on into a next row that starts with one: the machine redraws rows one by one, so soft wraps carry no wrap flag here.
+  // on into a next row that starts with one: the machine redraws rows one by one, so soft wraps carry no wrap flag here. A link
+  // that runs on past the screen's first or last row is read whole from the rows beyond it.
   // Trailing sentence punctuation, quotes, emphasis stars and an unmatched closing bracket are not part of a link.
   private visibleLinks(): { first: Point; last: Point; url: string }[] {
-    const buffer = this.deps.term.buffer.active, cols = this.deps.term.cols, top = buffer.viewportY;
-    // The visible text, with the cell each UTF-16 unit starts in (the second half of a wide character adds none).
+    const buffer = this.deps.term.buffer.active, cols = this.deps.term.cols;
+    const runs = (row: number): boolean => !this.blank(row - 1, cols - 1) && !this.blank(row, 0);
+    // At most the rows the longest link takes, past each edge.
+    const reach = Math.ceil(LINK_CELLS / cols);
+    let top = buffer.viewportY;
+    let bottom = top + this.deps.term.rows - 1;
+    const first = Math.max(0, top - reach);
+    const final = Math.min(buffer.length - 1, bottom + reach);
+    while (top > first && runs(top)) { top--; }
+    while (bottom < final && runs(bottom + 1)) { bottom++; }
+    // The text, with the cell each UTF-16 unit starts in (the second half of a wide character adds none).
     let text = '';
     const cells: Point[] = [];
-    for (let row = top; row < top + this.deps.term.rows; row++) {
+    for (let row = top; row <= bottom; row++) {
       if (row > top && (this.blank(row - 1, cols - 1) || this.blank(row, 0))) {
         text += '\n';
         cells.push({ row, col: 0 });
@@ -546,6 +559,8 @@ export class Selection {
       }
       if (!/^https?:\/\/[^/]/.test(url)) { continue; }
       const last = cells[match.index + url.length - 1];
+      // Only links that show on the screen: the rows read beyond it serve to complete them.
+      if (last.row < buffer.viewportY || cells[match.index].row >= buffer.viewportY + this.deps.term.rows) { continue; }
       // A wide last character takes its second cell too, as a word selection does.
       const wide = buffer.getLine(last.row)?.getCell(last.col + 1)?.getWidth() === 0;
       links.push({ first: cells[match.index], last: wide ? { row: last.row, col: last.col + 1 } : last, url });

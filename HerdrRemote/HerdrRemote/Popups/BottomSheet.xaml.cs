@@ -18,8 +18,7 @@ public partial class BottomSheet : ContentView
 	// The page under the sheet when the sheet closed with the keyboard up: once the sheet is off it, native focus can have
 	// moved to one of its fields (PopupsHandle.PopBottomSheetAsync lowers the keyboard again there).
 	internal ContentPage? KeyboardPage { get; private set; }
-	internal double BodyHeightLimit => Panel.MaximumHeightRequest - Panel.Padding.VerticalThickness
-		- Grab.HeightRequest - Grab.Margin.VerticalThickness;
+	internal double BodyHeightLimit => Panel.MaximumHeightRequest - Panel.Padding.VerticalThickness - Grab.HeightRequest - Grab.Margin.VerticalThickness;
 	// Raised once the slide-up has finished (not for a sheet closed before it did): a field takes the keyboard then.
 	public event EventHandler? Shown;
 
@@ -44,8 +43,7 @@ public partial class BottomSheet : ContentView
 		if (KeyboardShown) { band = 0; }
 #elif IOS
 		// MAUI already sizes the host above the keyboard. Only the native bottom safe area is paintable.
-		if (Host.Handler?.PlatformView is UIKit.UIView { Window: { } nativeWindow }
-			&& band > (double)nativeWindow.SafeAreaInsets.Bottom + 1)
+		if (Host.Handler?.PlatformView is UIKit.UIView { Window: { } nativeWindow } && band > (double)nativeWindow.SafeAreaInsets.Bottom + 1)
 		{
 			band = 0;
 		}

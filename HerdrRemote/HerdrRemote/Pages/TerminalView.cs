@@ -453,6 +453,7 @@ public sealed partial class TerminalView : HybridWebView
 	private void SendReset(bool fresh) => Post("reset", writer =>
 	{
 		writer.WriteString("address", _address);
+		writer.WriteString("images", KittyGraphics.Token);
 		if (fresh) { writer.WriteBoolean("fresh", true); writer.WriteString("lease", _lease); }
 	});
 

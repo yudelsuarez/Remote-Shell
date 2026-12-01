@@ -30,6 +30,8 @@ internal sealed class DictationSession
 		public string Spoken = "", Live = "";
 		public bool Heard, Closed;
 		public SttFailureKind? Failure;
+		// Set when a read asked the microphone back: completes once the device recognizer has ended.
+		public Task? Stopping;
 		// Marks a completed or cleared run whose text has been saved to the draft.
 		public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		public long StartedAt = Environment.TickCount64, ActiveAt = Environment.TickCount64;
@@ -72,6 +74,22 @@ internal sealed class DictationSession
 
 	public bool IsOpen => State != DictationState.Closed;
 
+	// The microphone is on for some pane and no read has asked it back yet (a read must not play over it).
+	public bool IsListening => _runState == RunState.Listening && _run is { Stopping: null };
+
+	// A read asks for the microphone: listening stops (its words stay in the draft) and this completes once the microphone is
+	// free. A cloud recorder stops at once and its upload goes on; the device recognizer is free when it ends (at most 3 s).
+	public Task StopListeningAsync()
+	{
+		if (_run is not { } run || _runState != RunState.Listening) { return Task.CompletedTask; }
+		if (!run.Provider.Streams)
+		{
+			_ = StopAsync();
+			return Task.CompletedTask;
+		}
+		return run.Stopping ??= StopAsync();
+	}
+
 	public string ProviderName => SttProviders.Current.Name;
 
 	// "ES" or "EN".
@@ -93,6 +111,9 @@ internal sealed class DictationSession
 			return (head.Length - run.Live.Length, run.Live.Length);
 		}
 	}
+
+	// Where the words being dictated go in Text: after what was before the caret and what was said so far.
+	public int InsertAt => _run is { } run && run.Key == _viewKey && _runState == RunState.Listening ? Glue(Glue(run.Before, run.Spoken), run.Live).Length : Text.Length;
 
 	// Selects the visible machine and pane, or null when none is visible; restores that pane's open draft.
 	public void Attach(string? key)
@@ -122,7 +143,7 @@ internal sealed class DictationSession
 		int generation = _startGeneration;
 		bool CanStart() => _foreground && generation == _startGeneration && _viewKey == key && _runState == RunState.Idle;
 		// Pause app reading before dictation; only its play control resumes it.
-		if (App.Reading is { IsReading: true, Paused: false, CanPause: true } reading) { reading.TogglePause(); }
+		PauseReading();
 		PermissionStatus status;
 		try
 		{
@@ -158,6 +179,9 @@ internal sealed class DictationSession
 		string text = _drafts.GetValueOrDefault(key, "");
 		int at = Math.Clamp(caret, 0, text.Length);
 		IDictation dictation;
+		// Again right before the microphone opens: a read that became ready during the checks above is paused now. One that becomes
+		// ready later starts paused, because the run is Listening from here on with no wait in between.
+		PauseReading();
 		try { dictation = provider.Start(language, DictationTerms.All); }
 		catch (Exception ex)
 		{
@@ -190,6 +214,12 @@ internal sealed class DictationSession
 		_ = dictation.Ended.ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => Ended(run, t.IsCompletedSuccessfully ? t.Result : SttFailureKind.Unknown)));
 		Changed?.Invoke();
 		_ = TickAsync(run);
+	}
+
+	// Pauses app reading when it is playing and can pause.
+	private static void PauseReading()
+	{
+		if (App.Reading is { IsReading: true, Paused: false, CanPause: true } reading) { reading.TogglePause(); }
 	}
 
 	// Updates the timer once per second while listening and enforces the silence and duration limits.

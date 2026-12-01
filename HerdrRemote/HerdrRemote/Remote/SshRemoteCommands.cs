@@ -32,8 +32,7 @@ internal static class SshRemoteCommands
 			ReadOnlySpan<char> status = marker[ProbePrefix.Length..];
 			if (status is "True" or "False") { return SshShell.PowerShell; }
 			if (status is "$?") { return SshShell.Cmd; }
-			if (status.Length is >= 1 and <= 3 && status.IndexOfAnyExceptInRange('0', '9') < 0
-				&& byte.TryParse(status, NumberStyles.None, CultureInfo.InvariantCulture, out _)) { return SshShell.Posix; }
+			if (status.Length is >= 1 and <= 3 && status.IndexOfAnyExceptInRange('0', '9') < 0 && byte.TryParse(status, NumberStyles.None, CultureInfo.InvariantCulture, out _)) { return SshShell.Posix; }
 		}
 		throw new InvalidDataException(ProbeFailure);
 	}

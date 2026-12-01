@@ -769,6 +769,10 @@
     <Style x:Key="TrayKey.IconOn" TargetType="Button" BasedOn="{StaticResource TrayKey.Icon}">
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource KeyOnFill}, Dark={StaticResource KeyOnFillDark}}"/>
     </Style>
+    <!-- The mic while it listens: red, so listening is unmistakable. -->
+    <Style x:Key="TrayKey.IconRec" TargetType="Button" BasedOn="{StaticResource TrayKey.Icon}">
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Need}, Dark={StaticResource NeedDark}}"/>
+    </Style>
     <!-- The floating D-pad has no tray behind it. Its larger square keys use the tray’s opaque fill and
          border so terminal text cannot show through them. -->
     <Style x:Key="DPadKey" TargetType="Button" BasedOn="{StaticResource TrayKey.Icon}">

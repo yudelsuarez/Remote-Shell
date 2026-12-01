@@ -22,7 +22,8 @@ internal static class SshKeyStore
 
 	public static async Task<PrivateKeyFile> PrivateKeyAsync() => new(new ED25519Key(await GetAsync()));
 
-	// An authorized_keys line with a device-name comment to distinguish this phone's key.
+	// An authorized_keys line with a device-name comment to distinguish this phone's key. The name is the owner's free text: a control
+	// character in it (a line break) would split the line, so each one becomes a space.
 	public static async Task<string> PublicLineAsync() =>
-		$"ssh-ed25519 {Convert.ToBase64String(OpenSshPublicKeyUtilities.EncodePublicKey(new Ed25519PublicKeyParameters(await GetAsync(), 32)))} remoteshell@{DeviceInfo.Current.Name}";
+		$"ssh-ed25519 {Convert.ToBase64String(OpenSshPublicKeyUtilities.EncodePublicKey(new Ed25519PublicKeyParameters(await GetAsync(), 32)))} remoteshell@{string.Concat(DeviceInfo.Current.Name.Select(c => char.IsControl(c) ? ' ' : c))}";
 }

@@ -6,7 +6,7 @@
     <Border x:Name="Card" Style="{StaticResource Draft}">
         <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
             <Grid Grid.Row="0" Style="{StaticResource Draft.Status}" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-                <Label x:Name="Lbl_State" Grid.Column="0" Style="{StaticResource Draft.State}"/>
+                <Label x:Name="Lbl_State" Grid.Column="0" Style="{StaticResource Draft.State}" LineBreakMode="WordWrap" MaxLines="2"/>
                 <HorizontalStackLayout x:Name="Meter" Grid.Column="1" Spacing="2" VerticalOptions="Center" IsVisible="False">
                     <BoxView Style="{StaticResource Draft.Bar}"/>
                     <BoxView Style="{StaticResource Draft.Bar}"/>

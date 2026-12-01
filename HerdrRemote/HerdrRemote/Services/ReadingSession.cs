@@ -104,7 +104,9 @@ internal sealed partial class ReadingSession
 		ITtsProvider provider, SpeechSettings? settings, int start, float rate, bool preview = false, string? sourceName = null, object? readerSource = null, IReadOnlyList<string>? offers = null)
 	{
 		bool replacesReader = !resume && ReaderSource is not null;
-		_read?.Cancel();
+		// The old read is cancelled only after the new one owns _read: its cleanup can run inside Cancel(), and while it still
+		// looked current it reported "no read", so the pane cleared the marks the page had just started for the new read.
+		CancellationTokenSource? replaced = _read;
 		IsPreview = preview;
 		SourceName = sourceName ?? i18n.Translate(preview ? "Voice sample" : "Reader");
 		_interrupted = false;
@@ -114,6 +116,7 @@ internal sealed partial class ReadingSession
 		CancellationTokenSource reading = new();
 		_read = reading;
 		long generation = ++_generation;
+		replaced?.Cancel();
 		// Own this exact queue before awaiting prior audio release, so early current-reading appends cannot be lost.
 		if (!resume)
 		{
@@ -122,7 +125,8 @@ internal sealed partial class ReadingSession
 			held = _terminalQueue?.Items ?? held;
 		}
 		List<string> paragraphs = [.. (blocks ?? []).Where(b => b.Length > 0)];
-		Task previous = _run;
+		// Reading and dictation never run together: listening stops (its words stay in the draft) before any audio plays.
+		Task previous = Task.WhenAll(_run, App.Dictation.StopListeningAsync());
 		TaskCompletionSource done = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		_run = done.Task;
 		// The previous audio can still be releasing; don't let its Reader marks survive a handoff.
@@ -150,11 +154,14 @@ internal sealed partial class ReadingSession
 			PaneId = paneId;
 			_sentence = _target = startSentence;
 			_readyGeneration = generation;
-			_paused = _playing = _listening = false;
+			_playing = _listening = false;
+			// Dictation started while this read was getting ready: the read starts paused, and its play control resumes it.
+			_paused = App.Dictation.IsListening;
 			RequestedRate = AppliedRate = _deviceSentenceRate = rate;
 			_rateSentence = -1;
 			if (!AudioPlayer.SetRate(rate)) { throw new SpeechStreamException(TtsFailureKind.PlaybackSpeed); }
-			_resumed.TrySetResult();
+			if (_paused) { _resumed = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+			else { _resumed.TrySetResult(); }
 			Error = null;
 			_errorShown = false;
 			// Notify the pane that reading has started and publish the first sentence's state.
@@ -391,6 +398,19 @@ internal sealed partial class ReadingSession
 	public void TogglePause()
 	{
 		if (!CanPause) { return; }
+		if (_paused && App.Dictation.IsListening) { _ = ResumeAfterDictationAsync(_generation); return; }
+		Toggle();
+	}
+
+	// Play while dictation listens: listening stops first (its words stay in the draft), then the read resumes once the microphone is free.
+	private async Task ResumeAfterDictationAsync(long generation)
+	{
+		await App.Dictation.StopListeningAsync();
+		if (generation == _generation && _paused && CanPause) { Toggle(); }
+	}
+
+	private void Toggle()
+	{
 		if (_paused)
 		{
 			bool allowed = true;

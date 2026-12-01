@@ -10,6 +10,21 @@ public static partial class AudioPlayer
 	internal const int SampleRate = 24000;
 	internal const int ChunkBytes = 8000;
 	internal const int QueueBytes = SampleRate * 2 * 2;
+	// Digital silence: samples of 0 or ±1 (measured at a voice's sentence edges). A real pause inside speech keeps a low signal
+	// (measured: 94% of its samples above it), so only digital silence is ever trimmed.
+	private const int Silent = 1;
+
+	// The byte offset of the first (fromStart) or last 16-bit sample above Silent in data[from..to), or -1 when there is none.
+	private static int Sound(byte[] data, int from, int to, bool fromStart)
+	{
+		int step = fromStart ? 2 : -2;
+		for (int i = fromStart ? from : to - 2; i >= from && i < to; i += step)
+		{
+			if (Math.Abs((int)(short)(data[i] | data[i + 1] << 8)) > Silent) { return i; }
+		}
+		return -1;
+	}
+
 	private static float _rate = 1;
 	public static bool SetRate(float rate)
 	{
@@ -19,9 +34,11 @@ public static partial class AudioPlayer
 	}
 	private static partial bool ApplyRate(float rate);
 
-	// Plays incoming chunks and invokes playing on the first chunk. Completes after playback drains, or throws
+	// Plays incoming chunks and invokes playing on the first sound. Completes after playback drains, or throws
 	// OperationCanceledException when ct cancels. Cleanup waits for this playback to end before rethrowing a source failure.
-	// A source with no audio throws InvalidOperationException.
+	// A source that sends no audio throws InvalidOperationException.
+	// Digital silence at a sentence's edges is trimmed for every provider, as it piles up between sentences; the voice's own quiet
+	// tail stays as the pause.
 	internal static async Task PlayAsync(IAsyncEnumerable<byte[]> pcm, Action playing, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
@@ -30,23 +47,55 @@ public static partial class AudioPlayer
 		using CancellationTokenSource capacity = CancellationTokenSource.CreateLinkedTokenSource(ct, playback.Stopped.Token);
 		using CancellationTokenRegistration stop = ct.Register(() => MainThread.BeginInvokeOnMainThread(() => StopNative(playback)));
 		bool any = false;
+		void Started()
+		{
+			if (!any)
+			{
+				any = true;
+				playing();
+			}
+		}
+		async Task PlayRange(byte[] data, int from, int to)
+		{
+			for (int offset = from; offset < to; offset += ChunkBytes)
+			{
+				await playback.Slots.WaitAsync(capacity.Token);
+				ct.ThrowIfCancellationRequested();
+				Write(playback, data[offset..Math.Min(offset + ChunkBytes, to)]);
+			}
+		}
 		try
 		{
+			// Silent: the whole digital silence since the last sound, kept as the pieces it came in (each copied once, never rejoined).
+			// It plays only when sound follows, so a pause inside the sentence plays whole and the silence after the last sound is dropped.
+			List<byte[]> silent = [];
+			// The last byte of a piece that split a sample; it starts the next piece.
+			byte[] odd = [];
+			bool received = false;
 			await foreach (byte[] piece in pcm.WithCancellation(ct))
 			{
-				if (!any)
+				received |= piece.Length > 0;
+				byte[] data = odd.Length == 0 ? piece : [.. odd, .. piece];
+				int whole = data.Length & ~1;
+				odd = data[whole..];
+				int first = any ? 0 : Sound(data, 0, whole, true);
+				// Silence before the first sound is dropped.
+				if (first < 0) { continue; }
+				int last = Sound(data, first, whole, false);
+				if (last < 0)
 				{
-					any = true;
-					playing();
+					silent.Add(data[first..whole]);
+					continue;
 				}
-				for (int offset = 0; offset < piece.Length; offset += ChunkBytes)
-				{
-					await playback.Slots.WaitAsync(capacity.Token);
-					ct.ThrowIfCancellationRequested();
-					int length = Math.Min(ChunkBytes, piece.Length - offset);
-					Write(playback, offset == 0 && length == piece.Length ? piece : piece.AsSpan(offset, length).ToArray());
-				}
+				Started();
+				foreach (byte[] run in silent) { await PlayRange(run, 0, run.Length); }
+				silent.Clear();
+				await PlayRange(data, first, last + 2);
+				if (last + 2 < whole) { silent.Add(data[(last + 2)..whole]); }
 			}
+
+			// A sentence that is only silence still counts as played, so the reading goes on.
+			if (received) { Started(); }
 		}
 		catch
 		{

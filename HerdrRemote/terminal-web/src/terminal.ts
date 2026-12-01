@@ -36,7 +36,7 @@ type HostMessage =
   | { type: 'font'; size: number; lineHeight: number }
   | { type: 'theme'; ground: string; ink: string; cursor: string; mark: string; lightMark: string; selection: string; ansi: ITheme;
       work: string; findMark: string; findLightMark: string; missingText: string; reloadText: string }
-  | { type: 'reset'; address: string; fresh?: true; lease?: string }
+  | { type: 'reset'; address: string; images: string; fresh?: true; lease?: string }
   | { type: 'viewport'; height: number; fullHeight?: number; follow: boolean; top?: number }
   | { type: 'page'; direction: 'up' | 'down' }
   | { type: 'bottom' }
@@ -280,8 +280,9 @@ function sendScrolled(origin: string): void {
 }
 
 // C# parses kitty graphics before forwarding bytes to xterm.js. Render images through two placement modes:
-// - Direct placement uses OSC 5113 "p;id;cols;rows;x;y;w;h" at the image's top-left cursor cell. x/y/w/h specify a source
-//   rectangle in image pixels; zero w/h use the remainder. C# also advances the cursor. "d;id" deletes an image; id 0 deletes all.
+// - Direct placement uses OSC 5113 "token;p;id;cols;rows;x;y;w;h" at the image's top-left cursor cell. x/y/w/h specify a source
+//   rectangle in image pixels; zero w/h use the remainder. C# also advances the cursor. "token;d;id" deletes an image; id 0 deletes
+//   all. The token is the app run's (sent with each reset); a marker without it came from a program and is ignored.
 //   Track the first row with a marker, follow scrollback, and draw on the original buffer after writes and scrolls
 //   (showPlacements). Do not use xterm.js decorations: they disappear on the alternate screen used by full-screen programs like pi.
 // - Unicode placeholders, used by Claude Code, are U+10EEEE cells whose foreground is the image ID (palette below 256, otherwise
@@ -607,8 +608,11 @@ function waitForReload(): void {
   }, RELOAD_QUIET_MS);
 }
 
+// The app's image markers carry its run token (sent with each reset); a marker without it was written by a program and is dropped.
+let imageToken = '';
 term.parser.registerOscHandler(5113, (data) => {
-  const [kind, id, cols, rows, x, y, w, h] = data.split(';');
+  const [token, kind, id, cols, rows, x, y, w, h] = data.split(';');
+  if (imageToken === '' || token !== imageToken) { return true; }
   if (kind === 'd') {
     placements = placements.filter((placement) => {
       const gone = id === '0' || placement.id === Number(id);
@@ -1616,6 +1620,7 @@ function receive(message: HostMessage): void {
       repaint();
       break;
     case 'reset': {
+      imageToken = message.images;
       tapRevision++;
       retireWheel();
       keyboardPan.reset();

@@ -12,7 +12,7 @@ namespace HerdrRemote.Pages;
 // the menus of a space ("⋯" or a hold), a tab and an agent (a hold), Close pane (Address = the pane; the pane sheet and menu) and
 // the pane menu (Address = the pane; the pane sheet's "⋯", or the pill's tap for a terminal no space holds) and Split right / Split
 // down (Address = the pane; the pane sheet's first two buttons and the pane menu).
-internal enum AskKind { NewSpace, New, Space, Tab, Agent, ClosePane, Pane, SplitRight, SplitDown }
+internal enum AskKind { NewSpace, New, Space, Tab, Agent, ClosePane, Pane, SplitRight, SplitDown, Move }
 
 internal sealed record ArrangeAsk(AskKind Kind, string SpaceId = "", string TabId = "", string Address = "");
 
@@ -51,7 +51,7 @@ internal static class Arrange
 					await SpaceMenuAsync(host, create, ask.SpaceId);
 					break;
 				case AskKind.Tab:
-					await TabMenuAsync(host, create, ask.SpaceId, ask.TabId);
+					await TabMenuAsync(host, create, ask.SpaceId, ask.TabId, ask.Address);
 					break;
 				case AskKind.Agent:
 					await AgentMenuAsync(host, ask.Address);
@@ -67,6 +67,9 @@ internal static class Arrange
 					break;
 				case AskKind.SplitDown:
 					await SplitAsync(host, create, ask.Address, HerdrLayout.Down);
+					break;
+				case AskKind.Move:
+					await MoveAsync(host, create, ask.Address);
 					break;
 			}
 		}
@@ -99,6 +102,10 @@ internal static class Arrange
 	// The pane sheet and menu share this check.
 	public static bool CanClosePane(string address) =>
 		Create() is { } create && SpaceOf(address) is { Id.Length: > 0 } space && create.PlanClose(space.Id, null, address) is not null;
+
+	// A pane moves when its tree holds it (as for a split), or when it is in no space yet and a placed space can take it; a pane of
+	// a pending tab waits. Another machine's terminal (its address has a "/") is never placed in this machine's layout.
+	public static bool CanMove(string address) => address.Length > 0 && !address.Contains('/', StringComparison.Ordinal) && (CanSplit(address) || (Create() is not null && SpaceOf(address) is null or { Id.Length: 0 } && App.Herdr.Agents.Arranged.Exists(space => space is { Id.Length: > 0, Pending: false })));
 
 	// Offer splits only when connected and the pane belongs to a placed space and tab, with its block under
 	// a container in that tab's tree. Pending spaces or tabs and ungrouped terminals cannot split.
@@ -187,9 +194,7 @@ internal static class Arrange
 			await NewSpaceAsync(host, create);
 			return;
 		}
-		IReadOnlyList<string> argv = row.Agent is { } key
-			? await create.AgentArgvAsync(HerdrAgents.Startable.First(agent => agent.Key == key).Run, CancellationToken.None)
-			: [];
+		IReadOnlyList<string> argv = row.Agent is { } key ? await create.AgentArgvAsync(HerdrAgents.Startable.First(agent => agent.Key == key).Run, CancellationToken.None) : [];
 		await NewTabAsync(host, create, spaceId, argv);
 
 		async Task RefreshAsync()
@@ -243,9 +248,7 @@ internal static class Arrange
 		MenuSheet.Row rename = new(i18n.Translate("Rename"), Glyph: Pen);
 		MenuSheet.Row newTab = new(i18n.Translate("New tab"), Glyph: "\uE902");
 		MenuSheet.Row close = new(i18n.Translate("Close"), Glyph: "\uE91D", Need: true);
-		List<MenuSheet.Entry> entries = space.Pending
-			? [newTab, new MenuSheet.Separator(), close, new MenuSheet.Note(i18n.Translate("Waiting for Herdr on the machine to place it."))]
-			: [rename, new MenuSheet.Separator(), close];
+		List<MenuSheet.Entry> entries = space.Pending ? [newTab, new MenuSheet.Separator(), close, new MenuSheet.Note(i18n.Translate("Waiting for Herdr on the machine to place it."))] : [rename, new MenuSheet.Separator(), close];
 		MenuSheet.Row? row = await MenuSheet.PopAsync(space.Name, entries, lead: AgentList.Tile(space.Name, space.Order), CanInsert: host.CanInsert);
 		if (row == rename) { await RenameAsync(host, create, spaceId, null); }
 		else if (row == newTab) { await NewTabAsync(host, create, spaceId, []); }
@@ -254,17 +257,22 @@ internal static class Arrange
 
 	// Tab menu matches herdr-app: Rename, New tab, separator, Close.
 	// Pending tabs have no Root yet, so they show a waiting note instead of Rename.
-	private static async Task TabMenuAsync(ArrangeHost host, HerdrCreate create, string spaceId, string tabId)
+	// A pane row's hold: its tab's menu, with Move this pane… for the row's pane (address); a terminal in no space gets only that.
+	private static async Task TabMenuAsync(ArrangeHost host, HerdrCreate create, string spaceId, string tabId, string address)
 	{
-		if (App.Herdr.Agents.Arranged.Find(s => s.Id == spaceId)?.Tabs.Find(t => t.Id == tabId) is not { } tab) { return; }
+		MenuSheet.Row move = new(i18n.Translate("Move this pane…"), Glyph: "\uE96D");
+		if (App.Herdr.Agents.Arranged.Find(s => s.Id == spaceId)?.Tabs.Find(t => t.Id == tabId) is not { } tab)
+		{
+			if (spaceId.Length == 0 && CanMove(address) && App.Herdr.Agents.Terminals.GetValueOrDefault(address) is { } loose && await MenuSheet.PopAsync(PaneName(loose), [move], lead: Mark(loose.Mark), subtitle: address, CanInsert: host.CanInsert) == move) { await MoveAsync(host, create, address); }
+			return;
+		}
 		MenuSheet.Row rename = new(i18n.Translate("Rename"), Glyph: Pen);
 		MenuSheet.Row newTab = new(i18n.Translate("New tab"), Glyph: "\uE902");
 		MenuSheet.Row close = new(i18n.Translate("Close"), Glyph: "\uE91D", Need: true);
-		List<MenuSheet.Entry> entries = tab.Root is null
-			? [newTab, new MenuSheet.Separator(), close, new MenuSheet.Note(i18n.Translate("Waiting for Herdr on the machine to place it."))]
-			: [rename, newTab, new MenuSheet.Separator(), close];
+		List<MenuSheet.Entry> entries = tab.Root is null ? [newTab, new MenuSheet.Separator(), close, new MenuSheet.Note(i18n.Translate("Waiting for Herdr on the machine to place it."))] : [rename, newTab, .. CanMove(address) ? [move] : Array.Empty<MenuSheet.Entry>(), new MenuSheet.Separator(), close];
 		MenuSheet.Row? row = await MenuSheet.PopAsync(TabName(tab), entries, lead: Mark(TabMark(tab)), CanInsert: host.CanInsert);
-		if (row == rename) { await RenameAsync(host, create, spaceId, tabId); }
+		if (row == move) { await MoveAsync(host, create, address); }
+		else if (row == rename) { await RenameAsync(host, create, spaceId, tabId); }
 		else if (row == newTab) { await NewTabAsync(host, create, spaceId, []); }
 		else if (row == close && create.PlanClose(spaceId, tabId, null) is { } plan) { await CloseAsync(host, create, plan); }
 	}
@@ -337,6 +345,151 @@ internal static class Arrange
 		}
 		Debug.WriteLine($"[Arrange] split {axis} of {pane} with {terminal}: {edit}");
 		await BusyRunner.Show("Error", i18n.Translate(edit == DocEdit.Conflicted ? "The layout changed on the machine. Try again." : "Something went wrong, please try again"), host.CanInsert);
+	}
+
+	// Move a pane with its whole tree (its descendants, wherever they sit) within its machine: choose a space (its own first),
+	// then New tab, a pane to sit to the right of or below, or No space. The programs keep running; only their place changes. A
+	// move that would close a space asks first, as Close space does. One compare-and-set edit rewrites the layout (HerdrLayout.Move);
+	// the layout decides the place, so the labels follow it only after the write (and go before it for No space, so the machine
+	// never adopts the pane back). No space also stops keeping the terminals, as the machine does when it takes a pane away.
+	private static async Task MoveAsync(ArrangeHost host, HerdrCreate create, string address)
+	{
+		if (!CanMove(address) || App.Herdr.Agents.Terminals.GetValueOrDefault(address) is not { } pane || App.Herdr.Api is not { } api) { return; }
+		HerdrAgents agents = App.Herdr.Agents;
+		List<string> tree = Tree(address);
+		HashSet<string> members = [.. tree];
+		AgentSpace? own = SpaceOf(address);
+		List<AgentSpace> spaces = [.. agents.Arranged.Where(space => space is { Id.Length: > 0, Pending: false })];
+		// Spaces can share a name: a repeated one gets the first free number after it, so every name in the picker is unique.
+		List<string> names = [];
+		foreach (AgentSpace each in spaces)
+		{
+			string name = each.Name;
+			for (int n = 2; names.Contains(name); n++) { name = $"{each.Name} ({n})"; }
+			names.Add(name);
+		}
+		AgentSpace? space = own is { Id.Length: > 0, Pending: false } ? own : null;
+		MoveSheet.Pick? pick = null;
+		string axis = HerdrLayout.Right;
+		while (pick is null or { Act: MoveSheet.Act.OtherSpace })
+		{
+			if (space is null || pick is { Act: MoveSheet.Act.OtherSpace })
+			{
+				string? name = await PopupsHandle.PopListPickerAsync(names, i18n.Translate("Move to space"), space is null ? null : names[spaces.IndexOf(space)], host.CanInsert);
+				// Cancel goes back to the sheet it came from, or ends the move when no sheet was open yet.
+				if (name is null || names.IndexOf(name) < 0)
+				{
+					if (space is null) { return; }
+					pick = null;
+				}
+				else { space = spaces[names.IndexOf(name)]; }
+			}
+			JsonObject? held = HerdrLayout.Spaces(agents.LayoutDocument).FirstOrDefault(s => HerdrLayout.Id(s) == space.Id);
+			// New tab is offered unless every pane of the pane's own tab in this space belongs to the tree (it would only recreate it).
+			bool alone = own?.Id == space.Id && own.Tabs.Find(tab => tab.Terminals.Exists(t => t.Address == address))?.Root is { } root && HerdrLayout.Walk(root).Where(node => HerdrLayout.Type(node) == "block").All(node => HerdrLayout.Terminal(node) is { } t && (members.Contains(t) || !agents.Terminals.ContainsKey(t)));
+			pick = await MoveSheet.PopAsync(space, held, pane, members, !alone, own is { Id.Length: > 0 }, spaces.Count > 1, host.CanInsert);
+			if (pick is null) { return; }
+			if (pick.Act == MoveSheet.Act.Beside)
+			{
+				// Cancel on the side goes back to the sheet.
+				MenuSheet.Row right = new(i18n.Translate("To the right"), Glyph: "\uE960"), below = new(i18n.Translate("Below"), Glyph: "\uE961");
+				MenuSheet.Row? side = await MenuSheet.PopAsync(string.Format(i18n.Translate("Move «{0}»"), PaneName(pane)), [right, below], CanInsert: host.CanInsert);
+				axis = side == below ? HerdrLayout.Down : HerdrLayout.Right;
+				if (side is null) { pick = null; }
+			}
+		}
+		if (space is null) { return; }
+		LayoutMove move = pick.Act switch
+		{
+			MoveSheet.Act.NoSpace => new LayoutMove(tree, MoveTo.NoSpace),
+			MoveSheet.Act.Beside => new LayoutMove(tree, MoveTo.Beside, space.Id, "", pick.Value, axis),
+			_ => new LayoutMove(tree, MoveTo.NewTab, space.Id, HerdrCreate.NewId("tb")),
+		};
+		// The same move on a copy of the layout tells what it would do: a target gone, or spaces it would close.
+		JsonNode? trial = agents.LayoutDocument?.DeepClone();
+		LayoutSplit planned = HerdrLayout.Move(trial, move, agents.Terminals.ContainsKey, HerdrCreate.NewId);
+		if (planned != LayoutSplit.Done)
+		{
+			// A space gone meanwhile is a layout that changed, not a pane that is gone.
+			bool spaceGone = move.To != MoveTo.NoSpace && !HerdrLayout.Spaces(agents.LayoutDocument).Any(s => HerdrLayout.Id(s) == space.Id);
+			await MoveFailedAsync(host, address, spaceGone ? null : planned);
+			return;
+		}
+		HashSet<string> confirmed = Closed(agents.LayoutDocument, trial);
+		List<string> closing = [.. confirmed.Select(id => agents.Arranged.Find(a => a.Id == id)?.Name ?? id)];
+		if (closing.Count > 0)
+		{
+			string confirm = i18n.Translate("Confirm");
+			string text = string.Format(CultureInfo.CurrentCulture, i18n.Translate("Moving «{0}» closes the space «{1}»."), PaneName(pane), string.Join(", ", closing));
+			if (await PopupsHandle.PopDisplayAsync(i18n.Translate("Close space?"), text, [confirm, i18n.Translate("Cancel")], CanInsert: host.CanInsert) != confirm) { return; }
+		}
+		if (move.To == MoveTo.NoSpace)
+		{
+			foreach (string member in tree)
+			{
+				await api.LabelAsync(member, "herdr.space", "", CancellationToken.None);
+				await api.LabelAsync(member, "herdr.tab", "", CancellationToken.None);
+			}
+		}
+		LayoutSplit result = LayoutSplit.Refused;
+		JsonNode? written = null;
+		bool unasked = false;
+		DocEdit edit = await create.EditDocumentAsync(document =>
+		{
+			// A retry runs on a newer layout: a space it would close that was not confirmed stops the move, as a changed layout.
+			JsonNode? before = document?.DeepClone();
+			result = HerdrLayout.Move(document, move, agents.Terminals.ContainsKey, HerdrCreate.NewId);
+			written = document;
+			unasked = result == LayoutSplit.Done && !Closed(before, document).IsSubsetOf(confirmed);
+			return result == LayoutSplit.Done && !unasked;
+		}, CancellationToken.None);
+		if (edit != DocEdit.Written)
+		{
+			await MoveFailedAsync(host, address, edit == DocEdit.Conflicted || unasked ? null : result);
+			return;
+		}
+		foreach (string member in tree)
+		{
+			if (move.To == MoveTo.NoSpace)
+			{
+				await api.KeepAsync(member, false, CancellationToken.None);
+			}
+			else if (HerdrLayout.FindTabOf(written, member) is { } placed)
+			{
+				await api.LabelAsync(member, "herdr.space", HerdrLayout.Id(placed.Space) ?? "", CancellationToken.None);
+				await api.LabelAsync(member, "herdr.tab", HerdrLayout.Id(placed.Tab) ?? "", CancellationToken.None);
+			}
+		}
+	}
+
+	// The ids of the spaces in before that are no longer in after.
+	private static HashSet<string> Closed(JsonNode? before, JsonNode? after) =>
+		[.. HerdrLayout.Spaces(before).Select(HerdrLayout.Id).OfType<string>().Except(HerdrLayout.Spaces(after).Select(HerdrLayout.Id).OfType<string>())];
+
+	// The pane and its live descendants on this machine, the pane first (the layout keeps the others in its own order).
+	private static List<string> Tree(string address)
+	{
+		List<AgentTerminal> live = [.. App.Herdr.Agents.Terminals.Values.Where(t => !t.Address.Contains('/', StringComparison.Ordinal))];
+		List<string> tree = [address];
+		for (int i = 0; i < tree.Count; i++)
+		{
+			string parent = tree[i];
+			tree.AddRange(live.Where(t => t.Parent == parent && !tree.Contains(t.Address)).Select(t => t.Address).ToList());
+		}
+		return tree;
+	}
+
+	// A move that could not be written: the target pane is gone (Missing), the layout kept changing (null), or something else.
+	private static Task MoveFailedAsync(ArrangeHost host, string address, LayoutSplit? result)
+	{
+		Debug.WriteLine($"[Arrange] move {address}: {result?.ToString() ?? "conflicted"}");
+		string text = result switch
+		{
+			null => "The layout changed on the machine. Try again.",
+			LayoutSplit.Missing => "That pane is gone.",
+			_ => "Something went wrong, please try again",
+		};
+		return BusyRunner.Show("Error", i18n.Translate(text), host.CanInsert);
 	}
 
 	// Compute the full kill set, including all descendant agents. Confirm a space with "Close space?" and
@@ -434,18 +587,18 @@ internal static class Arrange
 		MenuSheet.Row close = new(i18n.Translate("Close pane"), Glyph: "", Need: true);
 		MenuSheet.Row splitRight = new(i18n.Translate("Split right"), Glyph: "");
 		MenuSheet.Row splitDown = new(i18n.Translate("Split down"), Glyph: "");
-		List<MenuSheet.Entry> entries = CanSplit(address) ? [splitRight, splitDown, find] : [find];
+		MenuSheet.Row move = new(i18n.Translate("Move"), Glyph: "");
+		List<MenuSheet.Entry> entries = [.. CanSplit(address) ? [splitRight, splitDown] : Array.Empty<MenuSheet.Entry>(), .. CanMove(address) ? [move] : Array.Empty<MenuSheet.Entry>(), find];
 		if (pane.Word is not null) { entries.Add(pin); }
 		entries.Add(read);
 		if (CanClosePane(address)) { entries.AddRange([new MenuSheet.Separator(), close]); }
 		string? home = null;
 		try { home = (await create.FactsAsync(CancellationToken.None)).Home; }
 		catch (Exception ex) { Debug.WriteLine($"[Arrange] pane menu home: {ex.Message}"); }
-		string subtitle = App.Herdr.Agents.FolderOf(address) is { Length: > 0 } folder
-			? $"{address} · {(home is null ? folder : RemotePath.Tilde(folder, home, RemotePath.IsWindows(home)))}"
-			: address;
+		string subtitle = App.Herdr.Agents.FolderOf(address) is { Length: > 0 } folder ? $"{address} · {(home is null ? folder : RemotePath.Tilde(folder, home, RemotePath.IsWindows(home)))}" : address;
 		MenuSheet.Row? row = await MenuSheet.PopAsync(PaneName(pane), entries, lead: Mark(pane.Mark), subtitle: subtitle, CanInsert: host.CanInsert);
-		if (row == splitRight) { await SplitAsync(host, create, address, HerdrLayout.Right); }
+		if (row == move) { await MoveAsync(host, create, address); }
+		else if (row == splitRight) { await SplitAsync(host, create, address, HerdrLayout.Right); }
 		else if (row == splitDown) { await SplitAsync(host, create, address, HerdrLayout.Down); }
 		else if (row == find) { host.Find?.Invoke(); }
 		else if (row == read) { host.Read?.Invoke(); }

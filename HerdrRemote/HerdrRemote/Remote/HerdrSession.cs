@@ -483,8 +483,7 @@ internal sealed class HerdrSession
 			_ => SessionState.Failed,
 		};
 		Debug.WriteLine($"[Herdr] {state}: {ex.GetType().Name}: {ex.Message}");
-		string detail = ex is InvalidDataException { Message: SshRemoteCommands.ProbeFailure }
-			? i18n.Translate(SshRemoteCommands.ProbeFailure) : ex.Message;
+		string detail = ex is InvalidDataException { Message: SshRemoteCommands.ProbeFailure } ? i18n.Translate(SshRemoteCommands.ProbeFailure) : ex.Message;
 		SetState(state, detail, client: client);
 	}
 

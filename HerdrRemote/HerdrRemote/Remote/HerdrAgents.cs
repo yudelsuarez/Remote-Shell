@@ -164,8 +164,7 @@ internal sealed class HerdrAgents
 		JsonNode? foreground = record["foreground"];
 		JsonArray? argv = foreground?["argv"] as JsonArray;
 		string? executable = argv is { Count: > 0 } ? argv[0]?.GetValue<string>() : null;
-		bool windows = (executable is not null && RemotePath.IsWindows(executable))
-			|| (foreground?["cwd"]?.GetValue<string>() is { } cwd && RemotePath.IsWindows(cwd));
+		bool windows = (executable is not null && RemotePath.IsWindows(executable)) || (foreground?["cwd"]?.GetValue<string>() is { } cwd && RemotePath.IsWindows(cwd));
 		string? process = foreground?["name"]?.GetValue<string>();
 		if (string.IsNullOrEmpty(process))
 		{
@@ -175,11 +174,7 @@ internal sealed class HerdrAgents
 		if (windows)
 		{
 			// Windows reports the shell's direct child, which may be cmd running an installed shim.
-			if (process.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase)
-				&& argv is [_, JsonValue flag, JsonValue target, ..]
-				&& flag.GetValue<string>().Equals("/c", StringComparison.OrdinalIgnoreCase)
-				&& target.GetValue<string>() is { } shim && RemotePath.IsWindows(shim)
-				&& shim.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+			if (process.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase) && argv is [_, JsonValue flag, JsonValue target, ..] && flag.GetValue<string>().Equals("/c", StringComparison.OrdinalIgnoreCase) && target.GetValue<string>() is { } shim && RemotePath.IsWindows(shim) && shim.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
 			{
 				process = RemotePath.Name(shim, true);
 			}
@@ -890,10 +885,7 @@ internal sealed class HerdrAgents
 			if (tabs.Count == 0) { continue; }
 			List<AgentTerminal> ordered = [.. tabs.SelectMany(tab => tab.Terminals)];
 			string folder = space["folder"]?.GetValue<string>() ?? "";
-			string name = space["name"]?.GetValue<string>() is { Length: > 0 } named ? named
-				: ordered.Select(t => raw[t.Address].ShownSpace).FirstOrDefault(shown => shown.Length > 0) is { } shownSpace ? shownSpace
-				: RemotePath.Name(folder, RemotePath.IsWindows(folder)) is { Length: > 0 } folderName ? folderName
-				: ordered[0].Name;
+			string name = space["name"]?.GetValue<string>() is { Length: > 0 } named ? named : ordered.Select(t => raw[t.Address].ShownSpace).FirstOrDefault(shown => shown.Length > 0) is { } shownSpace ? shownSpace : RemotePath.Name(folder, RemotePath.IsWindows(folder)) is { Length: > 0 } folderName ? folderName : ordered[0].Name;
 			arranged.Add(Named(new AgentSpace(spaceId, name, order, ordered, folder, tabs, false)));
 		}
 		int next = spaces.Count;

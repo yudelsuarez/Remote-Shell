@@ -85,10 +85,7 @@ public partial class DPad : VerticalStackLayout
 	public void Place()
 	{
 		if (!IsVisible || _room is not { Width: > 0, Height: > 0 } room) { return; }
-		bool compact = room.Height < _normalRows.Sum(row => row.Value) + Keys.RowSpacing * (_normalRows.Length - 1)
-			+ Grab.HeightRequest + Spacing + _normalPadding.VerticalThickness
-			|| room.Width < _normalColumns.Sum(column => column.Value) + Keys.ColumnSpacing * (_normalColumns.Length - 1)
-			+ _normalPadding.HorizontalThickness;
+		bool compact = room.Height < _normalRows.Sum(row => row.Value) + Keys.RowSpacing * (_normalRows.Length - 1) + Grab.HeightRequest + Spacing + _normalPadding.VerticalThickness || room.Width < _normalColumns.Sum(column => column.Value) + Keys.ColumnSpacing * (_normalColumns.Length - 1) + _normalPadding.HorizontalThickness;
 		if (compact != _compact) { SetCompact(compact); }
 		if (compact)
 		{
@@ -103,8 +100,7 @@ public partial class DPad : VerticalStackLayout
 
 	private const double CompactKey = 44;
 
-	private double CompactWidth() => Keys.ColumnDefinitions.Sum(column => column.Width.Value)
-		+ Keys.ColumnSpacing * (Keys.ColumnDefinitions.Count - 1);
+	private double CompactWidth() => Keys.ColumnDefinitions.Sum(column => column.Width.Value) + Keys.ColumnSpacing * (Keys.ColumnDefinitions.Count - 1);
 
 	private void SetCompact(bool compact)
 	{
@@ -114,10 +110,8 @@ public partial class DPad : VerticalStackLayout
 		Padding = compact ? Thickness.Zero : _normalPadding;
 		if (compact) { Children.Remove(Keys); CompactBody.Content = Keys; }
 		else { CompactBody.Content = null; Children.Add(Keys); }
-		Keys.RowDefinitions = new RowDefinitionCollection((compact ? [new GridLength(CompactKey)] : _normalRows)
-			.Select(height => new RowDefinition(height)).ToArray());
-		Keys.ColumnDefinitions = new ColumnDefinitionCollection((compact ? _keys.Select(_ => new GridLength(CompactKey)) : _normalColumns)
-			.Select(width => new ColumnDefinition(width)).ToArray());
+		Keys.RowDefinitions = new RowDefinitionCollection((compact ? [new GridLength(CompactKey)] : _normalRows).Select(height => new RowDefinition(height)).ToArray());
+		Keys.ColumnDefinitions = new ColumnDefinitionCollection((compact ? _keys.Select(_ => new GridLength(CompactKey)) : _normalColumns).Select(width => new ColumnDefinition(width)).ToArray());
 		for (int i = 0; i < _keys.Length; i++)
 		{
 			(Button key, int row, int column) = _keys[i];

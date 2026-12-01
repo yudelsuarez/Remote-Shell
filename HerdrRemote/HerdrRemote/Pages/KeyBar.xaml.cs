@@ -147,12 +147,12 @@ public partial class KeyBar : Tray
 
 	private bool _dictationOpen, _dictationListening;
 
-	// The mic key is lit while the draft is open; while it listens, a tap stops.
+	// The mic key is red while it listens (a tap stops) and plain otherwise, also while the draft is being edited (a tap resumes).
 	public void ShowDictation(bool open, bool listening)
 	{
 		_dictationOpen = open;
 		_dictationListening = listening;
-		Btn_Mic.Style = App.Res<Style>(open ? "TrayKey.IconOn" : "TrayKey.Icon");
+		Btn_Mic.Style = App.Res<Style>(listening ? "TrayKey.IconRec" : "TrayKey.Icon");
 		SemanticProperties.SetDescription(Btn_Mic, i18n.Translate(listening ? "Stop dictation" : "Dictate"));
 	}
 

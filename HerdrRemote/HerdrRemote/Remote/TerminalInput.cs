@@ -74,8 +74,7 @@ internal static class TerminalInput
 	internal static byte[] Attachment(string path, TerminalModes modes)
 	{
 		bool windows = RemotePath.IsWindows(path);
-		string word = path.All(c => char.IsAsciiLetterOrDigit(c) || "/._-+=:@%~".Contains(c) || (!windows && c == ','))
-			? path : windows ? "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'" : SshRemoteCommands.Quote(path);
+		string word = path.All(c => char.IsAsciiLetterOrDigit(c) || "/._-+=:@%~".Contains(c) || (!windows && c == ',')) ? path : windows ? "'" + path.Replace("'", "''", StringComparison.Ordinal) + "'" : SshRemoteCommands.Quote(path);
 		return Text(word + " ", true, modes);
 	}
 

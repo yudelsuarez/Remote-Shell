@@ -6,8 +6,7 @@ internal static class RemotePath
 	private static readonly char[] WindowsSeparators = ['\\', '/'];
 
 	// Used for absolute folders in core events, where only the path itself is available.
-	internal static bool IsWindows(string path) => path.StartsWith(@"\\", StringComparison.Ordinal)
-		|| path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && IsWindowsSeparator(path[2]);
+	internal static bool IsWindows(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) || path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && IsWindowsSeparator(path[2]);
 
 	private static bool IsWindowsSeparator(char c) => c is '\\' or '/';
 
@@ -53,9 +52,7 @@ internal static class RemotePath
 		return path[..Math.Max(split, root)];
 	}
 
-	internal static string Join(string folder, string name, bool windows) => windows
-		? IsWindowsSeparator(folder[^1]) ? folder + name : folder + "\\" + name
-		: folder == "/" ? "/" + name : folder + "/" + name;
+	internal static string Join(string folder, string name, bool windows) => windows ? IsWindowsSeparator(folder[^1]) ? folder + name : folder + "\\" + name : folder == "/" ? "/" + name : folder + "/" + name;
 
 	internal static string Tilde(string path, string home, bool windows)
 	{
@@ -64,8 +61,7 @@ internal static class RemotePath
 			return path == home ? "~" : path.StartsWith(home + "/", StringComparison.Ordinal) ? "~" + path[home.Length..] : path;
 		}
 		string folder = path.Replace('/', '\\'), root = home.Replace('/', '\\').TrimEnd('\\');
-		return folder.TrimEnd('\\').Equals(root, StringComparison.OrdinalIgnoreCase) ? "~"
-			: folder.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) ? "~" + path[root.Length..] : path;
+		return folder.TrimEnd('\\').Equals(root, StringComparison.OrdinalIgnoreCase) ? "~" : folder.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) ? "~" + path[root.Length..] : path;
 	}
 
 	internal static List<string> CrumbParts(string shown, bool windows)

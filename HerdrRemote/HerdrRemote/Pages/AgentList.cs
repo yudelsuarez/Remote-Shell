@@ -512,21 +512,28 @@ internal sealed class AgentList
 				// Reserve the mark column even when a tab is still pending.
 				grid.Add(SpaceAddress(row), 3);
 				AutomationProperties.SetExcludedWithChildren(index, true);
-				SemanticProperties.SetDescription(grid, $"{row.Title}, {row.Key}");
 			}
 			grid.Add(index);
 			grid.Add(name, pending ? 2 : 1);
 			if (!pending) { grid.Add(new Label { Style = App.Res<Style>("Row.PaneAddr"), Text = row.Key }, 2); }
-			TapGestureRecognizer tap = new();
-			tap.Tapped += (_, _) => { if (view.Live) { Opened?.Invoke(view.Row.Key); } };
-			grid.GestureRecognizers.Add(tap);
+			// A loose terminal's row opens its pane and, held, opens its menu (Move this pane…). A pending tab's pane and another
+			// machine's terminal (an address with "/", which cannot move here) only open.
+			Button? button = null;
+			if (pending || row.Key.Contains('/', StringComparison.Ordinal))
+			{
+				TapGestureRecognizer tap = new();
+				tap.Tapped += (_, _) => { if (view.Live) { Opened?.Invoke(view.Row.Key); } };
+				grid.GestureRecognizers.Add(tap);
+				SemanticProperties.SetDescription(grid, $"{row.Title}, {row.Key}");
+			}
+			else { button = HoldTap.Add(grid, $"{row.Title}, {row.Key}", () => { if (view.Live) { Opened?.Invoke(view.Row.Key); } }, () => { if (view.Live) { Asked?.Invoke(new ArrangeAsk(AskKind.Tab, view.Row.Space, "", view.Row.Key)); } }); }
 			view.Update = (old, next) =>
 			{
 				if (old.Detail != next.Detail) { index.Text = pending ? next.Detail : next.Detail.PadLeft(_indexDigits); }
 				if (old.Title != next.Title)
 				{
 					name.Text = next.Title;
-					if (pending) { SemanticProperties.SetDescription(grid, $"{next.Title}, {next.Key}"); }
+					SemanticProperties.SetDescription((BindableObject?)button ?? grid, $"{next.Title}, {next.Key}");
 				}
 			};
 			return grid;
@@ -555,7 +562,7 @@ internal sealed class AgentList
 			grid.Add(map);
 			grid.Add(mark, 1);
 			grid.Add(name, 2);
-			Button button = HoldTap.Add(grid, SpokenTab(row), () => { if (view.Live) { Opened?.Invoke(view.Row.Key); } }, () => { if (view.Live) { Asked?.Invoke(new ArrangeAsk(AskKind.Tab, view.Row.Space, view.Row.Tab)); } });
+			Button button = HoldTap.Add(grid, SpokenTab(row), () => { if (view.Live) { Opened?.Invoke(view.Row.Key); } }, () => { if (view.Live) { Asked?.Invoke(new ArrangeAsk(AskKind.Tab, view.Row.Space, view.Row.Tab, view.Row.Key)); } });
 			view.Update = (old, next) =>
 			{
 				if (old.Detail != next.Detail) { index.Text = next.Detail; }

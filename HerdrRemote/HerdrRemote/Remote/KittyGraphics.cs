@@ -15,9 +15,10 @@ internal sealed record KittyImage(long Id, byte[] Png, int Width, int Height);
 // Remove graphics APCs (ESC _ G ... ESC \) from output; pass all other APCs through unchanged.
 // Transmissions (a=t or a=T) raise Transmitted. Support base64, m=1 chunking and o=z zlib; preserve PNG f=100 and convert
 // raw RGB f=24 or RGBA f=32 to PNG. Only direct payloads (t=d) are supported, not file-based transfers.
-// Placements (a=T or a=p) emit OSC 5113 "p;id;cols;rows;x;y;w;h" for the view to draw at the cursor.
+// Placements (a=T or a=p) emit OSC 5113 "token;p;id;cols;rows;x;y;w;h" for the view to draw at the cursor. Token is this app run's
+// random value, sent to the view with each reset: a program never sees it, so it cannot forge these markers in its own output.
 // x, y, w and h describe the source rectangle in image pixels, or 0 if omitted. Unless C=1, move the cursor right by the
-// placement width and down to its last row, matching kitty. Deletes (a=d) emit "d;id", with 0 meaning all images.
+// placement width and down to its last row, matching kitty. Deletes (a=d) emit "token;d;id", with 0 meaning all images.
 // Virtual placements (U=1) leave output unchanged and raise VirtualPlaced. The program emits U+10EEEE placeholder cells,
 // encoding the image ID in their color and row/column in diacritics; the view draws over them.
 // The core's screen neither draws images nor advances its cursor for them, so the phone maintains image rows itself.
@@ -25,6 +26,9 @@ internal sealed record KittyImage(long Id, byte[] Png, int Width, int Height);
 // One instance per stream; not thread-safe.
 internal sealed class KittyGraphics
 {
+	// The marker token for this app run (see above).
+	internal static readonly string Token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
 	// Reject decoded or inflated images larger than this with EINVAL, while still stripping their bytes from output.
 	// This permits a 3840x2160 raw RGBA image (33,177,600 bytes).
 	private const int MaxImage = 32 * 1024 * 1024;
@@ -322,7 +326,7 @@ internal sealed class KittyGraphics
 			case "d":
 				// Delete all images for d=a/A or no d=; delete one ID for d=i/I. Other deletion scopes are not tracked separately and do nothing.
 				string kind = keys.GetValueOrDefault('d') ?? "a";
-				if (kind is "a" or "A" or "i" or "I") { output.Write(Encoding.ASCII.GetBytes($"\e]5113;d;{(kind is "i" or "I" ? id : 0L).ToString(CultureInfo.InvariantCulture)}\a")); }
+				if (kind is "a" or "A" or "i" or "I") { output.Write(Encoding.ASCII.GetBytes($"\e]5113;{Token};d;{(kind is "i" or "I" ? id : 0L).ToString(CultureInfo.InvariantCulture)}\a")); }
 				break;
 		}
 	}
@@ -462,7 +466,7 @@ internal sealed class KittyGraphics
 		}
 		int Source(char key) => int.TryParse(keys.GetValueOrDefault(key), NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : 0;
 		StringBuilder marker = new(string.Create(CultureInfo.InvariantCulture,
-			$"\e]5113;p;{id};{cols};{rows};{Source('x')};{Source('y')};{Source('w')};{Source('h')}\a"));
+			$"\e]5113;{Token};p;{id};{cols};{rows};{Source('x')};{Source('y')};{Source('w')};{Source('h')}\a"));
 		if (keys.GetValueOrDefault('C') != "1")
 		{
 			// Move down to the image's last row using IND so scrolling works, then right past its last column.

@@ -11,6 +11,13 @@ internal sealed record LayoutCell(string Id, string? Terminal, double X, double 
 // Refused means tree validation failed and the result must not be written.
 internal enum LayoutSplit { Done, Missing, Refused }
 
+// Where a pane moves: a new last tab of a space, beside a block, or out of every space.
+internal enum MoveTo { NewTab, Beside, NoSpace }
+
+// A move: the pane and its descendants (Tree, the pane first), where it goes, the destination space, the new tab's id (NewTab),
+// and the block it sits beside with the axis (Beside).
+internal sealed record LayoutMove(IReadOnlyList<string> Tree, MoveTo To, string SpaceId = "", string TabId = "", string Target = "", string Axis = HerdrLayout.Right);
+
 // Edit herdr-app layout documents in place as JSON to preserve unknown fields. The "herdr-app" document contains spaces,
 // tabs and each tab's `root` tree. Nodes contain id, type (block|row|column|stack), optional size ({weight}|{px}) and hidden.
 // Containers have children; blocks have content ({terminal}|{mod}); stacks have active.
@@ -108,9 +115,136 @@ internal static class HerdrLayout
 		return Check(root, expected) ? LayoutSplit.Done : LayoutSplit.Refused;
 	}
 
+	// A tab still has a pane when it holds a live terminal or a mod pane, as the machine's close rules count them.
+	public static bool HasPane(JsonObject? root, Func<string, bool> live) => root is not null && Walk(root).Any(node => Type(node) == "block" && (node["content"]?["mod"] is not null || Terminal(node) is { } t && live(t)));
+
+	// Move a pane with its whole tree (Tree: the pane first, then its descendants) to a new last tab of SpaceId (NewTab, its id
+	// TabId), beside the block Target along Axis (Beside), or out of every space (NoSpace). Blocks are carried, never rebuilt, so
+	// what the machine keeps on them stays. Descendants in the pane's tab, or in a tab shared with other panes, go with it in tree order
+	// (the smallest container holding exactly them moves whole); a tab holding only tree terminals goes whole to SpaceId. A tab
+	// left with no pane (HasPane) is dropped, and a space left with no tab. Missing: the space or target is gone, or the target is
+	// in the tree. Refused: the result fails validation (every other terminal and mod pane kept, each tree terminal once, or none
+	// for NoSpace), so nothing must be written.
+	public static LayoutSplit Move(JsonNode? document, LayoutMove move, Func<string, bool> live, Func<string, string> newId)
+	{
+		string pane = move.Tree[0];
+		HashSet<string> tree = [.. move.Tree];
+		Dictionary<string, int> before = Count(document);
+		JsonObject? destination = move.To == MoveTo.NoSpace ? null : Spaces(document).FirstOrDefault(space => Id(space) == move.SpaceId);
+		if (move.To != MoveTo.NoSpace && destination is null) { return LayoutSplit.Missing; }
+		List<(JsonObject Space, JsonObject Tab)> whole = [];
+		List<JsonObject> lead = [];
+		List<JsonObject> rest = [];
+		HashSet<string> carried = [];
+		HashSet<JsonObject> touched = [];
+		string axis = Right;
+		foreach (JsonObject space in Spaces(document).ToList())
+		{
+			foreach (JsonObject tab in Tabs(space).ToList())
+			{
+				if (tab["root"] is not JsonObject root) { continue; }
+				List<JsonObject> blocks = [.. Walk(root).Where(node => Type(node) == "block")];
+				List<JsonObject> mine = [.. blocks.Where(node => Terminal(node) is { } t && tree.Contains(t))];
+				if (mine.Count == 0) { continue; }
+				JsonObject? paneBlock = mine.Find(node => Terminal(node) == pane);
+				// A tab holding only tree terminals, and not the pane, is that descendant's own tab: it moves whole.
+				if (paneBlock is null && mine.Count == blocks.Count)
+				{
+					whole.Add((space, tab));
+					continue;
+				}
+				if (paneBlock is not null && Parent(root, Id(paneBlock) ?? "") is { } parent && Type(parent) is "row" or "column") { axis = Type(parent)!; }
+				// The smallest container holding exactly the tree's blocks of this tab moves whole, keeping their arrangement.
+				JsonObject? group = mine.Count > 1 ? Walk(root).Where(IsContainer).LastOrDefault(node => Walk(node).Where(n => Type(n) == "block").ToHashSet().SetEquals(mine)) : null;
+				bool lifted = group == root;
+				if (lifted)
+				{
+					// The whole tab is the tree: its arrangement leaves as one node (the root's only child, or a container of the root's
+					// axis), and the tab goes.
+					JsonArray children = root["children"] as JsonArray ?? [];
+					List<JsonObject> all = [.. children.OfType<JsonObject>().Select(child => (JsonObject)child.DeepClone())];
+					group = all.Count == 1 ? all[0] : new JsonObject { ["id"] = newId("s"), ["type"] = Type(root), ["children"] = new JsonArray([.. all]) };
+					children.Clear();
+				}
+				List<JsonObject> nodes = group is not null ? [group] : [.. mine.OrderBy(node => node == paneBlock ? 0 : 1)];
+				foreach (JsonObject node in nodes)
+				{
+					if (!lifted && (Id(node) is not { } id || !Remove(root, id))) { return LayoutSplit.Refused; }
+					// Its place on the old tab goes with it: the new place gives the size, and it shows there.
+					node.Remove("size");
+					node.Remove("hidden");
+					// A second block of a terminal already carried is dropped: the terminal lands once.
+					List<string> shown = [.. Walk(node).Select(Terminal).OfType<string>()];
+					if (Type(node) == "block" && !carried.Add(shown[0])) { continue; }
+					carried.UnionWith(shown);
+					(paneBlock is not null ? lead : rest).Add(node);
+				}
+				touched.Add(root);
+				if (!HasPane(root, live)) { (space["tabs"] as JsonArray)?.Remove(tab); }
+			}
+		}
+		if (move.To == MoveTo.NoSpace)
+		{
+			foreach ((JsonObject space, JsonObject tab) in whole) { (space["tabs"] as JsonArray)?.Remove(tab); }
+		}
+		else
+		{
+			foreach ((JsonObject space, JsonObject tab) in whole.Where(w => w.Space != destination))
+			{
+				(space["tabs"] as JsonArray)?.Remove(tab);
+				(destination!["tabs"] as JsonArray)?.Add(tab);
+			}
+			// A pane in no tab yet (a loose terminal) gets its first block.
+			if (lead.Count == 0) { lead.Add(new JsonObject { ["id"] = newId("p"), ["type"] = "block", ["content"] = new JsonObject { ["terminal"] = pane } }); }
+			if (Place(destination!, move, [.. lead, .. rest], axis, tree, newId) is not { } placed) { return LayoutSplit.Missing; }
+			touched.Add(placed);
+		}
+		foreach (JsonObject space in Spaces(document).ToList())
+		{
+			if (!Tabs(space).Any()) { (document?["spaces"] as JsonArray)?.Remove(space); }
+		}
+		Dictionary<string, int> after = Count(document);
+		// Every live terminal and mod pane outside the tree keeps its blocks; a dead one may leave with the tab it was alone in.
+		bool kept = before.Where(entry => !tree.Contains(entry.Key) && (entry.Key.StartsWith("mod:", StringComparison.Ordinal) || live(entry.Key))).All(entry => after.GetValueOrDefault(entry.Key) == entry.Value) && tree.All(t => after.GetValueOrDefault(t) == (move.To == MoveTo.NoSpace ? 0 : t == pane ? 1 : Math.Min(before.GetValueOrDefault(t), 1)));
+		bool valid = touched.All(root => !Spaces(document).SelectMany(Tabs).Any(tab => tab["root"] == root) || Check(root, Terminals(root)));
+		return kept && valid ? LayoutSplit.Done : LayoutSplit.Refused;
+	}
+
+	// Put the travelling nodes (the pane's first) in the destination: one node, or a container of the pane's axis holding them.
+	// The tree that received them, or null when the target is gone or belongs to the moving tree.
+	private static JsonObject? Place(JsonObject destination, LayoutMove move, List<JsonObject> travel, string axis, HashSet<string> tree, Func<string, string> newId)
+	{
+		JsonObject unit = travel.Count == 1 ? travel[0] : new JsonObject { ["id"] = newId("s"), ["type"] = axis, ["children"] = new JsonArray([.. travel]) };
+		if (move.To == MoveTo.NewTab)
+		{
+			JsonObject root = new() { ["children"] = new JsonArray(unit), ["id"] = move.TabId, ["type"] = "row" };
+			(destination["tabs"] as JsonArray)?.Add(new JsonObject { ["id"] = move.TabId, ["name"] = "", ["root"] = root });
+			return root;
+		}
+		foreach (JsonObject tab in Tabs(destination))
+		{
+			if (tab["root"] is not JsonObject root || Walk(root).FirstOrDefault(node => Type(node) == "block" && Id(node) == move.Target) is not { } target) { continue; }
+			return (Terminal(target) is not { } t || !tree.Contains(t)) && Split(root, move.Target, move.Axis, unit, newId("s")) ? root : null;
+		}
+		return null;
+	}
+
+	// How many blocks show each terminal, and each mod pane's block under "mod:<id>".
+	private static Dictionary<string, int> Count(JsonNode? document)
+	{
+		Dictionary<string, int> count = [];
+		foreach (JsonObject node in Spaces(document).SelectMany(Tabs).Select(tab => tab["root"]).OfType<JsonObject>().SelectMany(Walk).Where(node => Type(node) == "block"))
+		{
+			string key = Terminal(node) ?? "mod:" + Id(node);
+			count[key] = count.GetValueOrDefault(key) + 1;
+		}
+		return count;
+	}
+
 	// Insert `block` after `targetId` along `axis`, matching herdr-app's `split`. If the parent uses the same axis, halve the
 	// target's weight and give the other half to the block. Missing or px sizes count as weight 1; preserve the target's px size.
 	// Otherwise wrap both nodes in a new {wrapperId, axis} container that inherits the target's size; remove that size from the target.
+	// In a stack whose active child is the target, the wrapper becomes the active child.
 	// Never replace a root: it has no parent and carries the tab ID. Return false instead.
 	public static bool Split(JsonObject root, string targetId, string axis, JsonObject block, string wrapperId)
 	{
@@ -131,6 +265,8 @@ internal static class HerdrLayout
 		JsonObject wrapper = new() { ["id"] = wrapperId, ["type"] = axis, ["children"] = new JsonArray(target, block) };
 		if (size is not null) { wrapper["size"] = size; }
 		children.Insert(i, wrapper);
+		// A stack shows its active child: the wrapper takes the target's place there, so it stays the one shown.
+		if (Type(parent) == "stack" && Text(parent["active"]) == targetId) { parent["active"] = wrapperId; }
 		return true;
 	}
 

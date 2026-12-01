@@ -284,8 +284,7 @@ public sealed class ImageViewer : ContentView
 		header.HandlerChanged += (_, _) =>
 		{
 			if (header.Handler?.PlatformView is not UIKit.UIView native) { return; }
-			using UIKit.UIViewLayoutRegion region = UIKit.UIViewLayoutRegion.CreateMarginsLayoutRegion(
-				UIKit.UIViewLayoutRegionAdaptivityAxis.Horizontal);
+			using UIKit.UIViewLayoutRegion region = UIKit.UIViewLayoutRegion.CreateMarginsLayoutRegion(UIKit.UIViewLayoutRegionAdaptivityAxis.Horizontal);
 			UIKit.UILayoutGuide guide = native.GetLayoutGuide(region);
 			// Follow UIKit's guide on live window and control changes, not just when the managed width changes.
 			// One probe per native header. The probe reaches its container through Superview and the header through a weak
