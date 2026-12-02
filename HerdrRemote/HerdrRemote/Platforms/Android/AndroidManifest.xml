@@ -14,9 +14,11 @@
 	<!-- The key bar's long-press haptic (Ctrl / Alt / Shift lock, ^C twice). -->
 	<uses-permission android:name="android.permission.VIBRATE" />
 	<!-- Camera capture requests permission through MediaPicker.CapturePhotoAsync; Photos and Files use permission-free system pickers.
-	     Storage permissions apply only below API 33, this app's minimum. Keep the camera optional so devices without one can install;
+	     Keep the camera optional so devices without one can install;
 	     MediaPicker.IsCaptureSupported hides Camera from Attach on those devices. -->
 	<uses-permission android:name="android.permission.CAMERA" />
+	<!-- Camera capture checks storage access below API 33; saving to Photos needs it on API 28. -->
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 	<uses-feature android:name="android.hardware.camera" android:required="false" />
 	<!-- Dictation requests Permissions.Microphone on first use and records only while the draft is listening. -->
 	<uses-permission android:name="android.permission.RECORD_AUDIO" />

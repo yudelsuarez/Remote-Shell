@@ -142,6 +142,18 @@ internal sealed class DictationSession
 		}
 		int generation = _startGeneration;
 		bool CanStart() => _foreground && generation == _startGeneration && _viewKey == key && _runState == RunState.Idle;
+		void ShowStartProblem(string problem)
+		{
+			_open.Add(key);
+			Show(problem, true);
+		}
+#if ANDROID
+		if (!DeviceStt.SupportsOnDeviceApi && SttProviders.Current is DeviceStt)
+		{
+			ShowStartProblem(SttFailure.NoOnDevice(SttProviders.Language));
+			return;
+		}
+#endif
 		// Pause app reading before dictation; only its play control resumes it.
 		PauseReading();
 		PermissionStatus status;
@@ -172,8 +184,7 @@ internal sealed class DictationSession
 		if (problem is not null)
 		{
 			if (provider.Id == "device" && problem == SttFailure.SpeechDenied()) { Alert?.Invoke(new DictationAlert(problem, true)); return; }
-			_open.Add(key);
-			Show(problem, true);
+			ShowStartProblem(problem);
 			return;
 		}
 		string text = _drafts.GetValueOrDefault(key, "");

@@ -63,7 +63,10 @@ public sealed class ReadingService : Service
 				.SetOnAudioFocusChangeListener(_focusListener, new Handler(Looper.MainLooper!))!.SetWillPauseWhenDucked(true)!.Build()
 				?? throw new InvalidOperationException("No audio focus request.");
 			_noisy ??= new Noisy(generation);
-			RegisterReceiver(_noisy, new IntentFilter(AudioManager.ActionAudioBecomingNoisy), ReceiverFlags.NotExported);
+			IntentFilter filter = new(AudioManager.ActionAudioBecomingNoisy);
+			// Older releases have no export flag; the broadcast is protected by the system.
+			if (OperatingSystem.IsAndroidVersionAtLeast(33)) { RegisterReceiver(_noisy, filter, ReceiverFlags.NotExported); } // Android 13 added the export flag.
+			else { RegisterReceiver(_noisy, filter); }
 			_noisyRegistered = true;
 			bool allowed = _audio.RequestAudioFocus(_focus) == AudioFocusRequest.Granted;
 			App.Reading.MediaReady(generation, allowed);

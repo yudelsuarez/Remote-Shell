@@ -68,6 +68,7 @@ public static partial class AgentNotifier
 
 	public static partial Task RequestPermissionAsync() => MainThread.InvokeOnMainThreadAsync(() =>
 	{
+		if (!OperatingSystem.IsAndroidVersionAtLeast(33)) { return; } // Android 13 added the notification permission.
 		if (Platform.CurrentActivity is { } activity && activity.CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Permission.Granted)
 		{
 			activity.RequestPermissions([Android.Manifest.Permission.PostNotifications], 0);

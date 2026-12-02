@@ -11,6 +11,12 @@ public sealed partial class TerminalView
 	private int _actionMenuId;
 	private DocumentClient? _documentClient;
 
+	// Match the terminal bundle's Chrome build target.
+	private const int MinEngine = 101;
+
+	// An engine whose version cannot be read is not held back.
+	internal static bool EngineTooOld => int.TryParse(Android.Webkit.WebView.CurrentWebViewPackage?.VersionName?.Split('.')[0], out int major) && major < MinEngine;
+
 	partial void ObservePlatform()
 	{
 		if (Handler is Microsoft.Maui.Handlers.HybridWebViewHandler handler && handler.PlatformView is { } web)

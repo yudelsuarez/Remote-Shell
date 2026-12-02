@@ -49,7 +49,9 @@ read or listen to the answer, dictate the next prompt, and send it back.
 - A machine running [herdr](https://herdr.dev) on macOS, Linux, or Windows (the app talks to `hc`, herdr's command line tool).
 - SSH enabled on the machine. The phone reaches it on your home network, or from anywhere through
   [Tailscale](docs/getting-started.md#use-it-away-from-home) or another VPN, without opening any port on your router.
-- An iPhone or iPad with iOS 16 or later, or an Android phone with Android 13 or later.
+- An iPhone or iPad with iOS 16 or later, or an Android phone with Android 9 or later.
+- On Android, the terminal needs Android System WebView 101 or later. If the app tells you it is too old, update
+  "Android System WebView" from the Play Store. Dictation with the phone's own recognition needs Android 13 or later.
 
 Step-by-step setup: [Getting started](docs/getting-started.md).
 

@@ -6,6 +6,7 @@ using Handler = Android.OS.Handler;
 using Looper = Android.OS.Looper;
 using ParcelFileDescriptor = Android.OS.ParcelFileDescriptor;
 using Android.Speech;
+using System.Runtime.Versioning;
 
 namespace HerdrRemote.Services;
 
@@ -22,6 +23,7 @@ internal sealed partial class DeviceStt
 	private SpeechRecognizer? _checked;
 	private string? _checkedLanguage;
 
+	[SupportedOSPlatform("android33.0")]
 	private static Intent RecognizerIntent(string language, IReadOnlyList<string>? terms = null)
 	{
 		Intent intent = new(Android.Speech.RecognizerIntent.ActionRecognizeSpeech);
@@ -33,7 +35,14 @@ internal sealed partial class DeviceStt
 		return intent;
 	}
 
-	private partial async Task<string?> CheckPlatformAsync(string language, CancellationToken ct)
+	[SupportedOSPlatformGuard("android33.0")]
+	internal static bool SupportsOnDeviceApi => OperatingSystem.IsAndroidVersionAtLeast(33); // Recognition support checks and audio input start on Android 13.
+
+	private partial Task<string?> CheckPlatformAsync(string language, CancellationToken ct) => SupportsOnDeviceApi ? CheckOnDeviceAsync(language, ct) : Task.FromResult<string?>(SttFailure.NoOnDevice(language));
+
+	// The platform annotation also covers the main-thread callback.
+	[SupportedOSPlatform("android33.0")]
+	private async Task<string?> CheckOnDeviceAsync(string language, CancellationToken ct)
 	{
 		Context context = Platform.AppContext;
 		if (!SpeechRecognizer.IsOnDeviceRecognitionAvailable(context)) { return SttFailure.NoOnDevice(language); }
@@ -53,6 +62,7 @@ internal sealed partial class DeviceStt
 		return installed ? null : SttFailure.NoOnDevice(language);
 	}
 
+	[SupportedOSPlatform("android33.0")]
 	private sealed class SupportCallback(string language, TaskCompletionSource<bool> answer) : Java.Lang.Object, IRecognitionSupportCallback
 	{
 		public void OnSupportResult(RecognitionSupport recognitionSupport) =>
@@ -68,6 +78,7 @@ internal sealed partial class DeviceStt
 	// The checked recognizer goes to the run (it owns and destroys it); without one for this language the run makes its own.
 	private partial IDictation StartPlatform(string language, IReadOnlyList<string> terms)
 	{
+		if (!SupportsOnDeviceApi) { throw new PlatformNotSupportedException(); }
 		SpeechRecognizer? recognizer = _checkedLanguage == language ? _checked : null;
 		if (recognizer is null) { _checked?.Destroy(); }
 		_checked = null;
@@ -75,6 +86,7 @@ internal sealed partial class DeviceStt
 		return new Run(language, terms, recognizer);
 	}
 
+	[SupportedOSPlatform("android33.0")]
 	private sealed class Run : IDictation
 	{
 		private readonly string _language;

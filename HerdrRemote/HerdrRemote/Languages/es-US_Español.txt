@@ -280,6 +280,7 @@ Close pane?=¿Cerrar el panel?
 {0} is working.={0} está trabajando.
 Confirm=Confirmar
 Terminal failed to start=La terminal no pudo iniciar
+Update Android System WebView in the Play Store to use the terminal. This phone's version is too old.=Actualiza Android System WebView en Play Store para usar la terminal. La versión instalada es demasiado antigua.
 Exit code {0}=Exit code {0}
 Close pane=Cerrar panel
 Working…=Trabajando…

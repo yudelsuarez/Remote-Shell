@@ -52,7 +52,9 @@ necesita, lee o escucha la respuesta, dicta el siguiente prompt y envíalo.
   comandos de herdr).
 - SSH activado en la máquina. El teléfono se conecta desde la red de tu casa, o desde cualquier lugar con
   [Tailscale](docs/getting-started.es.md#úsala-fuera-de-casa) u otra VPN, sin abrir ningún puerto en tu router.
-- Un iPhone o iPad con iOS 16 o posterior, o un teléfono Android con Android 13 o posterior.
+- Un iPhone o iPad con iOS 16 o posterior, o un teléfono Android con Android 9 o posterior.
+- En Android, la terminal necesita Android System WebView 101 o posterior. Si la app te pide actualizarlo, hazlo desde Play Store.
+  El dictado con el reconocimiento del propio teléfono necesita Android 13 o posterior.
 
 Configuración paso a paso: [Primeros pasos](docs/getting-started.es.md).
 

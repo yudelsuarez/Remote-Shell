@@ -30,7 +30,7 @@ cd "$(dirname "$0")"
 wwwroot=../HerdrRemote/Resources/Raw/wwwroot
 
 npm ci
-# Target Safari 15 syntax for WKWebView and Chrome 101 for the Android 13 (API 33) system WebView.
+# Keep the Chrome target in sync with the app's WebView compatibility check.
 npx --no-install esbuild src/terminal.ts --bundle --minify --format=iife --target=safari15,chrome101 --outfile="$wwwroot/terminal.js"
 cp node_modules/@xterm/xterm/css/xterm.css "$wwwroot/xterm.css"
 cp node_modules/@xterm/xterm/LICENSE "$wwwroot/licenses/xterm-LICENSE.txt"

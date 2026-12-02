@@ -324,6 +324,13 @@ public partial class Pane : ContentPage, IQueryAttributable
 	{
 		if (_released || _leaseActive || !_onScreen || _mac != (RemoteSettings.User, RemoteSettings.Host, RemoteSettings.Port)) { return; }
 		_leaseActive = true;
+#if ANDROID
+		if (!OperatingSystem.IsAndroidVersionAtLeast(33) && TerminalView.EngineTooOld) // Keep the Android 13+ open path unchanged.
+		{
+			_ = LeaveAsync(i18n.Translate("Update Android System WebView in the Play Store to use the terminal. This phone's version is too old."), "Terminal failed to start");
+			return;
+		}
+#endif
 		Screen.ActivateLease();
 		SubscribeVisible();
 		Screen.Held = !App.Herdr.Agents.Foreground;
@@ -1069,12 +1076,31 @@ public partial class Pane : ContentPage, IQueryAttributable
 	private Size UnoccludedWindow(bool safeArea)
 	{
 #if ANDROID
-		if (Window?.Handler?.PlatformView is Android.App.Activity activity && activity.WindowManager?.CurrentWindowMetrics is { } metrics)
+		if (Window?.Handler?.PlatformView is Android.App.Activity activity)
 		{
-			double density = activity.Resources?.DisplayMetrics?.Density ?? 1;
-			if (!safeArea) { return new Size(metrics.Bounds.Width() / density, metrics.Bounds.Height() / density); }
-			var bars = metrics.WindowInsets.GetInsetsIgnoringVisibility(Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout());
-			return new Size((metrics.Bounds.Width() - bars.Left - bars.Right) / density, (metrics.Bounds.Height() - bars.Top - bars.Bottom) / density);
+			if (OperatingSystem.IsAndroidVersionAtLeast(30)) // Android 11 added window metrics.
+			{
+				if (activity.WindowManager?.CurrentWindowMetrics is { } metrics)
+				{
+					double density = activity.Resources?.DisplayMetrics?.Density ?? 1;
+					if (!safeArea) { return new Size(metrics.Bounds.Width() / density, metrics.Bounds.Height() / density); }
+					var bars = metrics.WindowInsets.GetInsetsIgnoringVisibility(Android.Views.WindowInsets.Type.SystemBars() | Android.Views.WindowInsets.Type.DisplayCutout());
+					return new Size((metrics.Bounds.Width() - bars.Left - bars.Right) / density, (metrics.Bounds.Height() - bars.Top - bars.Bottom) / density);
+				}
+			}
+			// Android 9 and 10 have no window metrics: the window is its decor view, less the stable system bars and the cutout.
+			else if (activity.Window?.DecorView is { Width: > 0, Height: > 0 } decor)
+			{
+				double density = activity.Resources?.DisplayMetrics?.Density ?? 1;
+				if (!safeArea) { return new Size(decor.Width / density, decor.Height / density); }
+				Android.Views.WindowInsets? insets = decor.RootWindowInsets;
+				Android.Views.DisplayCutout? cutout = insets?.DisplayCutout;
+				int left = Math.Max(insets?.StableInsetLeft ?? 0, cutout?.SafeInsetLeft ?? 0);
+				int top = Math.Max(insets?.StableInsetTop ?? 0, cutout?.SafeInsetTop ?? 0);
+				int right = Math.Max(insets?.StableInsetRight ?? 0, cutout?.SafeInsetRight ?? 0);
+				int bottom = Math.Max(insets?.StableInsetBottom ?? 0, cutout?.SafeInsetBottom ?? 0);
+				return new Size((decor.Width - left - right) / density, (decor.Height - top - bottom) / density);
+			}
 		}
 #elif IOS
 		if (Window?.Handler?.PlatformView is UIKit.UIWindow window)
