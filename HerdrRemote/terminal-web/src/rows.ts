@@ -1,8 +1,10 @@
 // Shared paragraph detection for reading, double-tap selection and the selection menu.
-// Inspect only terminal cells, not program identities: four or more vertical bars split panels; blank or rule rows end blocks;
-// list, prompt and message prefixes start blocks; distinct backgrounds identify bands and floating elements.
+// Reading and double tap use cell geometry; only the row ledger still splits at vertical bars.
+// Blank or rule rows end blocks; list, prompt and message prefixes start them.
+// Distinct backgrounds identify bands and floating elements.
 import type { Terminal } from '@xterm/xterm';
 import type { Point } from './anchor';
+import { regionsOf, type Rect, type Run } from './regions';
 
 let term: Terminal;
 export function bindTerminal(bound: Terminal): void { term = bound; }
@@ -69,21 +71,17 @@ export function splitsOf(rows: string[][]): Split[] {
   }
   return splits;
 }
-export function splitsAt(splits: Split[], row: number): number[] {
-  return splits.filter((s) => s.top <= row && row <= s.bottom).map((s) => s.x).sort((a, b) => a - b);
-}
-// Find the surrounding rows with identical panel separators; blocks cannot cross this boundary.
-export function stretchOf(splits: Split[], row: number, count: number): { top: number; bottom: number } {
-  const key = splitsAt(splits, row).join(',');
-  let top = row;
-  let bottom = row;
-  while (top > 0 && splitsAt(splits, top - 1).join(',') === key) {
-    top--;
+// A wall cell belongs to the first region at its right, if there is one on the same row.
+export function regionAt(screen: string[][], row: number, col: number): Rect {
+  const whole = { top: 0, bottom: screen.length, left: 0, right: term.cols };
+  if (term.buffer.active.type !== 'alternate') { return whole; }
+  let next: Rect | undefined;
+  for (const rect of regionsOf(screen, term.cols).rects) {
+    if (row < rect.top || row >= rect.bottom) { continue; }
+    if (rect.left <= col && col < rect.right) { return rect; }
+    if (rect.left > col && (next === undefined || rect.left < next.left)) { next = rect; }
   }
-  while (bottom + 1 < count && splitsAt(splits, bottom + 1).join(',') === key) {
-    bottom++;
-  }
-  return { top, bottom };
+  return next ?? whole;
 }
 
 export function isBlank(line: string): boolean {
@@ -146,11 +144,14 @@ export function trimmed(chars: Char[]): Char[] {
 }
 // Remove list, prompt, message and markdown markers; replace box glyphs with spaces and trim each row.
 // Join rows with one space, except after '-' before a lowercase letter, then collapse whitespace. Retain source-cell mappings.
-export function blockOf(rows: string[][], top: number, bottom: number, left: number, right: number): Block {
+export function blockOf(rows: string[][], top: number, bottom: number, left: number, right: number, runs?: Run[]): Block {
   const joined: Char[] = [];
-  for (let i = top; i <= bottom; i++) {
-    const line = trimmed(without(without(rowChars(rows[i].slice(left, right), i, left), LEAD), MARKDOWN)
-      .map((c) => (BOX.test(c.ch) ? { ch: ' ', cell: c.cell } : c)));
+  const count = runs?.length ?? bottom - top + 1;
+  for (let i = 0; i < count; i++) {
+    const run = runs?.[i];
+    const row = run?.row ?? top + i;
+    const start = run?.left ?? left;
+    const line = trimmed(without(without(rowChars(rows[row].slice(start, run?.right ?? right), row, start), LEAD), MARKDOWN).map((c) => (BOX.test(c.ch) ? { ch: ' ', cell: c.cell } : c)));
     const first = line.map((c) => c.ch).join('');
     if (joined.length > 0 && !(joined[joined.length - 1].ch === '-' && /^\p{Ll}/u.test(first))) {
       joined.push({ ch: ' ', cell: null });
@@ -172,12 +173,8 @@ export function blockOf(rows: string[][], top: number, bottom: number, left: num
 }
 // Return the touched panel's columns and row text, leaving rows outside its separator range blank.
 export function panelOf(rows: string[][], row: number, col: number): { panel: string[]; left: number; right: number } {
-  const splits = splitsOf(rows);
-  const xs = splitsAt(splits, row);
-  const left = Math.max(-1, ...xs.filter((x) => x < col)) + 1;
-  const right = Math.min(term.cols, ...xs.filter((x) => x > col));
-  const { top, bottom } = stretchOf(splits, row, rows.length);
-  return { panel: rows.map((r, y) => (y < top || y > bottom ? '' : r.slice(left, right).join(''))), left, right };
+  const { top, bottom, left, right } = regionAt(rows, row, col);
+  return { panel: rows.map((r, y) => (y < top || y >= bottom ? '' : r.slice(left, right).join(''))), left, right };
 }
 // Find the block's first row from a touched panel row; blank rows have no block.
 export function blockTop(panel: string[], row: number): number | null {

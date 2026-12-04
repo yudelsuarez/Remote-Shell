@@ -244,16 +244,12 @@ public sealed partial class TerminalView : HybridWebView
 	// A lone one-finger tap (no second tap followed it) on no image, read mark or jump-to-the-end row.
 	public event Action? Tapped;
 
-	// A streaming read begins with these sentences (seq 0..n-1); the page then appends (ReadAppended), ends (ReadEnded) or loses its
-	// place (ReadLost). The append, end and lost events carry only the reading the view presents now.
+	// The page sends a closed list of sentences, then ends input for the current reading.
 	public event Action<List<string>>? ReadStarted;
-	public event Action<int, List<string>>? ReadAppended;
 	public event Action<bool>? ReadEnded;
-	public event Action? ReadLost;
 
 	// Reader-owned taps carry the reading that owned the touch, never the current read relabeled at receipt.
 	public event Action<int>? MarkTapped;
-	public event Action<int>? ReadStopAsked;
 	private int _readingSequence;
 	public int ReadingId { get; private set; }
 
@@ -480,8 +476,8 @@ public sealed partial class TerminalView : HybridWebView
 	}
 
 	// Send the current theme on hello, theme changes, and Pane appearance (including language changes).
-	// Use Bg, ConInk, and Acc for background, text, and cursor; Acc at 0.30 for long-press/selection and 0.17
-	// for light reading marks. Find uses Work: current match at 0.40 with a 1.5 px inner edge, other matches at 0.22.
+	// Use Bg, ConInk, and Acc for background, text, and cursor. Selection uses Acc at 0.30; light reading marks use Acc at 0.17.
+	// Find uses Work: current match at 0.40 with a 1.5 px inner edge, other matches at 0.22.
 	// ANSI green/blue use Ok/Acc; bright colors match normal colors except bright black (AnsiDim).
 	// Also send the Work loading indicator and translated missing-image labels.
 	public void ApplyTheme()
@@ -497,7 +493,6 @@ public sealed partial class TerminalView : HybridWebView
 			writer.WriteString("ground", Hex("Bg"));
 			writer.WriteString("ink", Hex("ConInk"));
 			writer.WriteString("cursor", Hex("Acc"));
-			writer.WriteString("mark", mark);
 			writer.WriteString("lightMark", $"rgba({red},{green},{blue},0.17)");
 			writer.WriteString("selection", mark);
 			writer.WriteString("work", Hex("Work"));
@@ -545,19 +540,13 @@ public sealed partial class TerminalView : HybridWebView
 	}
 
 	// The sentence being read (its sequence number) and its state: "waiting", "playing", "paused" or "listening".
-	public void ShowReadState(int seq, string state, int[]? history)
+	public void ShowReadState(int seq, string state)
 	{
 		Post("readstate", writer =>
 		{
 			writer.WriteNumber("id", ReadingId);
 			writer.WriteNumber("seq", seq);
 			writer.WriteString("state", state);
-			if (history is not null)
-			{
-				writer.WriteStartArray("history");
-				foreach (int ordinal in history) { writer.WriteNumberValue(ordinal); }
-				writer.WriteEndArray();
-			}
 		});
 	}
 
@@ -736,8 +725,8 @@ public sealed partial class TerminalView : HybridWebView
 	private bool ReadingMatches(JsonElement root)
 		=> root.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out int value) && value == ReadingId;
 
-	// Receive page messages, including "hello", "pinch", "dismiss", "tap", "readstart", "readadd", "readend",
-	// "readlost", "marktap", "readstop", "rowclick", "wheel", "modes", "scrolled", "cell", "imagetap",
+	// Receive page messages, including "hello", "pinch", "dismiss", "tap", "readstart", "readend",
+	// "marktap", "rowclick", "wheel", "modes", "scrolled", "cell", "imagetap",
 	// "imagereload", "selmenu", and "found", alongside lifecycle, grid, and credit messages.
 	private void Receive(string message)
 	{
@@ -870,38 +859,21 @@ public sealed partial class TerminalView : HybridWebView
 				DismissMenu();
 				ReadStarted?.Invoke([.. root.GetProperty("texts").EnumerateArray().Select(text => text.GetString() ?? "")]);
 				break;
-			case "readadd":
-				if (ReadingId != 0 && ReadingMatches(root) && root.TryGetProperty("seq", out JsonElement seq) && seq.TryGetInt32(out int first))
-				{
-					ReadAppended?.Invoke(first, [.. root.GetProperty("texts").EnumerateArray().Select(text => text.GetString() ?? "")]);
-				}
-				break;
 			case "readend":
 				if (ReadingId != 0 && ReadingMatches(root))
 				{
 					ReadEnded?.Invoke(root.TryGetProperty("truncated", out JsonElement truncated) && truncated.ValueKind == JsonValueKind.True);
 				}
 				break;
-			case "readlost":
-				if (ReadingId != 0 && ReadingMatches(root)) { ReadLost?.Invoke(); }
-				break;
 			case "marktap":
-			case "readstop":
 				if (ReadingId != 0 && root.TryGetProperty("id", out JsonElement tapId) && tapId.ValueKind == JsonValueKind.Number
 					&& tapId.TryGetInt32(out int reading) && reading == ReadingId)
 				{
-					if (type == "marktap") { MarkTapped?.Invoke(reading); }
-					else { ReadStopAsked?.Invoke(reading); }
+					MarkTapped?.Invoke(reading);
 				}
 				break;
 			case "rowclick":
-				if (ReadingId != 0 || Modes.Mouse == "none"
-					|| !root.TryGetProperty("mouse", out JsonElement mouse) || mouse.ValueKind != JsonValueKind.String || mouse.GetString() != Modes.Mouse
-					|| !root.TryGetProperty("sgr", out JsonElement sgr) || sgr.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || sgr.GetBoolean() != Modes.Sgr
-					|| !root.TryGetProperty("cols", out JsonElement cols) || cols.ValueKind != JsonValueKind.Number || !cols.TryGetInt32(out int columns) || columns != Cols
-					|| !root.TryGetProperty("rows", out JsonElement rows) || rows.ValueKind != JsonValueKind.Number || !rows.TryGetInt32(out int lines) || lines != Rows
-					|| !root.TryGetProperty("column", out JsonElement column) || column.ValueKind != JsonValueKind.Number || !column.TryGetInt32(out int x) || x < 0 || x >= Cols
-					|| !root.TryGetProperty("row", out JsonElement row) || row.ValueKind != JsonValueKind.Number || !row.TryGetInt32(out int y) || y < 0 || y >= Rows) { break; }
+				if (Modes.Mouse == "none" || !root.TryGetProperty("mouse", out JsonElement mouse) || mouse.ValueKind != JsonValueKind.String || mouse.GetString() != Modes.Mouse || !root.TryGetProperty("sgr", out JsonElement sgr) || sgr.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || sgr.GetBoolean() != Modes.Sgr || !root.TryGetProperty("cols", out JsonElement cols) || cols.ValueKind != JsonValueKind.Number || !cols.TryGetInt32(out int columns) || columns != Cols || !root.TryGetProperty("rows", out JsonElement rows) || rows.ValueKind != JsonValueKind.Number || !rows.TryGetInt32(out int lines) || lines != Rows || !root.TryGetProperty("column", out JsonElement column) || column.ValueKind != JsonValueKind.Number || !column.TryGetInt32(out int x) || x < 0 || x >= Cols || !root.TryGetProperty("row", out JsonElement row) || row.ValueKind != JsonValueKind.Number || !row.TryGetInt32(out int y) || y < 0 || y >= Rows) { break; }
 				RowClicked?.Invoke(x, y);
 				break;
 			case "swipe":

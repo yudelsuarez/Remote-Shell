@@ -240,7 +240,7 @@ export class RowLedger {
   private stale = false;
   private feeds = 0;
 
-  constructor(private readonly term: Terminal, private readonly syncLeft: () => number) {}
+  constructor(private readonly term: Terminal, private readonly syncLeft: () => number, private readonly onFed?: () => void) {}
 
   // Number of feeds so far: the reader takes identities once per feed.
   get fed(): number {
@@ -385,6 +385,7 @@ export class RowLedger {
         for (let x = start * 3 + 2; x < end * 3; x += 3) { line._data[x] |= DOCK_CELL; }
       }
     }
+    this.onFed?.();
   }
 
   private panel(col: number): Panel | undefined {
@@ -405,11 +406,6 @@ export class RowLedger {
   // The identity of the screen row in the panel of `col` at the last feed, or null; ask only while `fresh`.
   identity(row: number, col: number): object | null {
     return this.panel(col)?.ledger.identity(row) ?? null;
-  }
-
-  // Membership of the exact cached row, not a claim on its former screen slot.
-  isInterface(o: object): boolean {
-    return (o as Row).status !== FRESH;
   }
 
   // True once the row that held this identity was missing from two feeds in a row: one fed frame can catch a repaint in

@@ -45,11 +45,14 @@ export interface Span {
   virtual: Loc | null;
   // Retain the last proven location to detect sentences rewritten in place.
   was: Loc | null;
+  band: Band | null;
 }
 
 // Snapshot surrounding rows after a proven pass as the reference for measuring subsequent movement.
+// An unsettled band may contain terminal reflow instead of the program's layout, so align it as a stream.
 export interface Band {
   cols: number;
+  settled: boolean;
   alt: boolean;
   top: number;
   // Whitespace-free text of each row (full width).
@@ -90,6 +93,8 @@ const BAND_ROWS = 96;
 const BAND_MARGIN = 8;
 const MIN_OTHER_ROWS = 3;
 const MIN_OTHER_CHARS = 256;
+const RESIZE_SETTLE_MAX_MS = 2000; // Match the alternate screen's resize bound.
+const RESIZE_SETTLE_QUIET_MS = 300; // Match the reading quiet time after output.
 
 type Line = { _data: Uint32Array; _extendedAttrs: Record<string, { underlineColor: number; underlineStyle: number; urlId: number; clone(): unknown } | undefined> };
 type TagMap = Map<number, Point[]>;
@@ -106,6 +111,8 @@ export class Anchors {
   private cuts: { span: Span; k: number; rows: number }[] = [];
   // Hold resolution and band snapshots during partial frames: a ?2026 block or an alternate-screen resize awaiting repaint.
   held: () => boolean = () => false;
+  lastWriteAt: () => number = () => 0;
+  private resizedAt = 0;
   private readonly core: any;
   // Markers track removal from the buffer without a separate trimmed-line counter.
   constructor(readonly term: Terminal) {
@@ -363,7 +370,7 @@ export class Anchors {
     this.nextId = this.nextId + 2 > ID_MASK - 2 ? 2 : this.nextId + 2;
     const span: Span = {
       id: 0, key, tagFirst: null, tagLast: null, marker: null, gap: null, gapLen: 0, left, right, cols: this.term.cols,
-      alt: this.alternate, loc: this.locOf(cells), status: 'found', virtual: null, was: null,
+      alt: this.alternate, loc: this.locOf(cells), status: 'found', virtual: null, was: null, band: null,
     };
     if (this.tagsOn) {
       const a = this.eligible(cells, false);
@@ -414,17 +421,6 @@ export class Anchors {
     if (spans.length === 0) { return; }
     const map = this.scan();
     for (const span of spans) { this.drop(span, map); }
-  }
-
-  // Restore a marker when needed; reading keeps markers only for a window of its spans.
-  ensureMarker(span: Span): void {
-    if (span.marker !== null && !span.marker.isDisposed) { return; }
-    span.marker = span.loc !== null && span.status === 'found' ? this.markerFor(span.loc.first.row) : null;
-  }
-
-  dropMarker(span: Span): void {
-    span.marker?.dispose();
-    span.marker = null;
   }
 
   // ---- finding by tags ----------------------------------------------------------------------------------------------------------
@@ -554,6 +550,21 @@ export class Anchors {
 
   // ---- the band -------------------------------------------------------------------------------------------------------------------
 
+  resized(): void {
+    this.resizedAt = performance.now();
+  }
+
+  private settled(): boolean {
+    if (this.resizedAt === 0) { return true; }
+    const now = performance.now();
+    const lastWriteAt = this.lastWriteAt();
+    if (now - this.resizedAt >= RESIZE_SETTLE_MAX_MS || (lastWriteAt > this.resizedAt && now - lastWriteAt >= RESIZE_SETTLE_QUIET_MS)) {
+      this.resizedAt = 0;
+      return true;
+    }
+    return false;
+  }
+
   // Read one native string per row, excluding whitespace, box/block glyphs and image placeholders as the stream does.
   private rowKey(row: number): string {
     const text = this.term.buffer.active.getLine(row)?.translateToString(true, 0, this.term.cols) ?? '';
@@ -590,6 +601,7 @@ export class Anchors {
     }
     const offsets = new Map<Span, number>();
     const locs = new Map<Span, Loc>();
+    const band: Band = { cols: this.term.cols, settled: this.settled(), alt, top, rows, stream, starts, offsets, locs };
     for (const s of found) {
       const loc = s.loc!;
       if (loc.first.row < top || loc.last.row > bottom) { continue; }
@@ -598,8 +610,9 @@ export class Anchors {
       this.rowCells(loc.first.row, 0, loc.first.col, before);
       offsets.set(s, starts[loc.first.row - top] + this.textOf(before).length);
       locs.set(s, loc);
+      s.band = band;
     }
-    return { cols: this.term.cols, alt, top, rows, stream, starts, offsets, locs };
+    return band;
   }
 
   // Find exactly one row shift that explains the old band at the current width. All overlapping rows must agree, supported by
@@ -881,6 +894,7 @@ export class Anchors {
   }
 
   // Resolve the chain in stream order using tags, then neighbors proven in this pass, then measured band movement.
+  // Align unsettled bands as a stream because the program can rewrap the terminal's reflowed rows at the same width.
   // Retain proven continuity for off-screen alternate-buffer spans. Update each status and location, retag spans found without
   // tags, and refresh holder.band after the pass.
   resolve(chain: Span[], holder: Holder, focus: Span | null, whole = false, evidenceOnly?: WeakSet<Span>): Resolved {
@@ -934,7 +948,7 @@ export class Anchors {
     const open = [...suspects].filter((s) => s.status === 'unproven');
     const band = holder.band;
     if (open.length > 0 && band !== null && band.alt === nowAlt) {
-      if (!whole && band.cols === this.term.cols) {
+      if (!whole && band.cols === this.term.cols && band.settled) {
         const moved = this.moveSame(band, open, evidenceOnly);
         if (moved === 'ambiguous') {
           result.movement = 'ambiguous';
@@ -1023,7 +1037,7 @@ export class Anchors {
         const picture = this.picture(whole);
         let any = false;
         for (const span of open) {
-          const aligned = this.alignStream(band, span, whole, picture);
+          const aligned = this.alignStream(span.band ?? band, span, whole, picture);
           if (aligned === 'ambiguous') { result.movement = 'ambiguous'; } else if (aligned !== null) {
             any = true;
             this.stats.byStream++;
@@ -1050,9 +1064,16 @@ export class Anchors {
         }
       }
     }
-    // Restore tags erased by a rewrite only after another method proves the span's location.
+    // Rebind only proven spans so stale tags or a marker on the old row cannot misdirect quick lookup.
     for (const [span, cells] of rewritten) {
-      if (span.status === 'found') { this.retag(span, cells); }
+      if (span.status === 'found') {
+        this.untag(span, map);
+        this.retag(span, cells);
+        if (span.marker !== null) {
+          span.marker.dispose();
+          span.marker = this.markerFor(cells[0].row);
+        }
+      }
     }
     for (const span of chain) {
       if (span.status === 'found') { result.found++; }
@@ -1073,28 +1094,5 @@ export class Anchors {
     span.marker?.dispose();
     Object.assign(span, next);
     return true;
-  }
-
-  // Recompute the gap from the previous span after inserting another span in the chain.
-  regap(span: Span, previous: Span): void {
-    if (span.loc === null || previous.loc === null) { return; }
-    const gap = this.gapBetween(previous.loc.last, span.loc.first, span.left, span.right);
-    span.gap = gap.text;
-    span.gapLen = gap.len;
-  }
-
-  // A chain can still recover if any span is found, hidden in the other buffer, or tracked by proven continuity.
-  hope(chain: Span[]): boolean {
-    return chain.some((s) => s.status === 'found' || s.status === 'hidden' || (s.status === 'unproven' && s.virtual !== null));
-  }
-
-  // After a reset, keep the chain's text but discard markers and virtual locations; tags and frame continuity are gone.
-  forgetPlaces(chain: Span[]): void {
-    for (const span of chain) {
-      span.marker?.dispose();
-      span.marker = null;
-      span.virtual = null;
-      if (span.status !== 'gone') { span.status = 'unproven'; }
-    }
   }
 }

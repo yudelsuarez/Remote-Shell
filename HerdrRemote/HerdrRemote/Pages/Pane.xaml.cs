@@ -167,8 +167,6 @@ public partial class Pane : ContentPage, IQueryAttributable
 		Screen.PasteAsked += Screen_PasteAsked;
 #endif
 		Screen.ReadStarted += Screen_ReadStarted;
-		// The page's sentences, taken as the terminal writes them, go to the reader that is presented to it.
-		Screen.ReadAppended += (seq, texts) => { if (OwnReading) { _reader.Append(seq, texts); } };
 		Screen.ReadEnded += truncated =>
 		{
 			if (!OwnReading) { return; }
@@ -179,7 +177,6 @@ public partial class Pane : ContentPage, IQueryAttributable
 				_ = ShowMessageAsync(Origin, "Read", i18n.Translate("Selection too long: only the first part will be read."), () => _reader.Generation == generation);
 			}
 		};
-		Screen.ReadLost += () => { if (OwnReading) { _reader.PlaceLost(); } };
 		Screen.SwipedPane += direction =>
 		{
 			if (Strip.Neighbour(_paneId, direction) is { } next) { SwitchPane(next); }
@@ -250,11 +247,8 @@ public partial class Pane : ContentPage, IQueryAttributable
 		Bar.BottomTapped += Screen.ScrollToBottom;
 		Bar.AttachTapped += Bar_AttachTapped;
 		Screen.MarkTapped += id => { if (OwnReading && id == Screen.ReadingId) { _reader.TogglePause(); } };
-		Screen.ReadStopAsked += id => { if (OwnReading && id == Screen.ReadingId) { _reader.Stop(); } };
-		// The reader owns terminal taps while active, including clicks queued before its start reached the view.
 		Screen.RowClicked += (column, row) =>
 		{
-			if (OwnReading) { return; }
 			if (TerminalInput.Mouse(0, 1, column, row, Screen.Modes) is { } click) { Input.ResetComposition(); Send(click, false); }
 		};
 		Bar.KeyboardTapped += Bar_KeyboardTapped;
@@ -1536,7 +1530,7 @@ public partial class Pane : ContentPage, IQueryAttributable
 
 	private void Reader_StateChanged(int seq, string state)
 	{
-		if (_readingVisible && _onScreen && _leaseActive && OwnReading && _reader.PlaybackReady && Screen.ReadingId != 0) { Screen.ShowReadState(seq, state, _reader.MarkHistory(seq)); }
+		if (_readingVisible && _onScreen && _leaseActive && OwnReading && _reader.PlaybackReady && Screen.ReadingId != 0) { Screen.ShowReadState(seq, state); }
 	}
 
 	// The key bar's Read: the given text, else the pane's whole text, as a finite read (no marks on the page).

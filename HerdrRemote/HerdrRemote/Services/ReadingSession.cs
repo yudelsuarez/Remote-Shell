@@ -5,8 +5,8 @@ using Languages;
 
 namespace HerdrRemote.Services;
 
-// Owns finite reading (Read and voice samples) or streaming reading (Read from here). The page appends terminal sentences;
-// streaming reading waits silently when none are available. This session retains no terminal, page, connection or view.
+// Owns reading from paragraphs, voice samples, or a closed list of terminal sentences.
+// This session retains no terminal, page, connection or view.
 internal sealed partial class ReadingSession
 {
 	private CancellationTokenSource? _read;
@@ -21,8 +21,8 @@ internal sealed partial class ReadingSession
 	private TerminalQueue? _terminalQueue;
 	private const string Listening = "listening";
 	private bool _playing, _paused, _listening;
-	// The page appends streaming sentences until End or PlaceLost; _more wakes the waiting read loop.
-	private bool _streaming, _ended, _lost;
+	// The page closes terminal input with End; _more wakes playback.
+	private bool _streaming, _ended;
 	private TaskCompletionSource _more = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private int _sentence, _target;
 	private long _generation;
@@ -52,16 +52,6 @@ internal sealed partial class ReadingSession
 	public int SentenceCount => IsReading && !PlaybackReady ? 0 : _sentences.Count;
 	public bool CanPrevious => IsReading && PlaybackReady && _sentence > 0;
 	public bool CanNext => IsReading && PlaybackReady && _sentence + 1 < _sentences.Count;
-	// A dense readstate already identifies its mark window. Only skipped offers need explicit source ordinals.
-	public int[]? MarkHistory(int seq)
-	{
-		if (!_streaming || _sentence < 0 || _sentence >= _sentences.Count) { return null; }
-		int first = Math.Max(0, _sentence - 16);
-		if (_sentence - first == Math.Min(seq, 16) && _sentences[first].Paragraph == Math.Max(0, seq - 16) && _sentences[_sentence].Paragraph == seq) { return null; }
-		int[] history = new int[_sentence - first + 1];
-		for (int i = 0; i < history.Length; i++) { history[i] = _sentences[first + i].Paragraph; }
-		return history;
-	}
 	public string? Error { get; private set; }
 	public event Action? Changed;
 	public event Action? ReaderSourceInvalidated;
@@ -86,7 +76,7 @@ internal sealed partial class ReadingSession
 	public Task ReadReaderAsync(List<(string Text, int Paragraph)> sentences, object source)
 		=> StartAsync(null, sentences, false, false, null, null, TtsProviders.Current, null, 0, RememberedRate(TtsProviders.Current.Id), readerSource: source);
 
-	// Starts Read from here with initial sentences; the page supplies more through Append. End, PlaceLost or Stop ends reading.
+	// Starts with the complete terminal list. End closes input; Stop interrupts playback.
 	public Task StartStreamAsync(IReadOnlyList<string> texts, string machine, string paneId, string sourceName) => StartAsync(null, null, true, false, machine, paneId, TtsProviders.Current, null, 0, RememberedRate(TtsProviders.Current.Id), sourceName: sourceName, offers: texts);
 
 	public Task PreviewAsync(ITtsProvider provider, SpeechSettings settings, string language)
@@ -99,7 +89,7 @@ internal sealed partial class ReadingSession
 		: Task.CompletedTask;
 
 	// blocks supplies paragraphs to split for finite reading; held supplies pre-split sentences for streaming or continuation.
-	// resume preserves the read's end and place-loss flags.
+	// resume preserves the end-of-input flag.
 	private Task StartAsync(IReadOnlyList<string>? blocks, List<(string Text, int Paragraph)>? held, bool stream, bool resume, string? machine, string? paneId,
 		ITtsProvider provider, SpeechSettings? settings, int start, float rate, bool preview = false, string? sourceName = null, object? readerSource = null, IReadOnlyList<string>? offers = null)
 	{
@@ -111,13 +101,13 @@ internal sealed partial class ReadingSession
 		SourceName = sourceName ?? i18n.Translate(preview ? "Voice sample" : "Reader");
 		_interrupted = false;
 		_streaming = stream;
-		if (!resume) { _ended = _lost = false; ReaderSource = readerSource; }
+		if (!resume) { _ended = false; ReaderSource = readerSource; }
 		_listening = false;
 		CancellationTokenSource reading = new();
 		_read = reading;
 		long generation = ++_generation;
 		replaced?.Cancel();
-		// Own this exact queue before awaiting prior audio release, so early current-reading appends cannot be lost.
+		// Own the terminal list before awaiting prior audio release.
 		if (!resume)
 		{
 			_terminalQueue = stream ? new TerminalQueue(offers ?? []) : null;
@@ -240,8 +230,8 @@ internal sealed partial class ReadingSession
 					if (_segment == segment) { _segment = null; }
 				}
 			}
-			// End quietly when the place is lost; a popup would interrupt the user's terminal context.
-			if (!spoken && !(_lost && generation == _generation)) { Error = i18n.Translate("No readable text in this selection."); }
+			// Report an error if playback produced no speech.
+			if (!spoken) { Error = i18n.Translate("No readable text in this selection."); }
 		}
 		catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 		catch (SpeechStreamException ex)
@@ -278,7 +268,7 @@ internal sealed partial class ReadingSession
 		return pieces.Next();
 	}
 
-	// Enumerates speech for held sentences from the requested index, observing additions during streaming.
+	// Enumerates speech for held sentences from the requested index.
 	// Next is null after all held sentences are returned; NextIndex then points to the first sentence not yet held.
 	private sealed class Pieces(ReadingSession session, ITtsProvider provider, SpeechSettings settings, int first, CancellationToken ct) : IDisposable
 	{
@@ -302,13 +292,12 @@ internal sealed partial class ReadingSession
 		public void Dispose() => _inner?.Dispose();
 	}
 
-	// Releases audio while streaming reading waits for more text. Returns true when a sentence arrives,
-	// or false when the page ends reading, the place is lost, or the read is not streaming.
+	// Releases audio if terminal playback reaches the end before the page closes input.
 	private async Task<bool> WaitMoreAsync(CancellationToken ct)
 	{
 		while (_target >= _sentences.Count)
 		{
-			if (!_streaming || _ended || _lost) { return false; }
+			if (!_streaming || _ended) { return false; }
 			_more = new(TaskCreationOptions.RunContinuationsAsynchronously);
 			_listening = true;
 			_playing = false;
@@ -320,41 +309,11 @@ internal sealed partial class ReadingSession
 		return true;
 	}
 
-	// Transport ordinals count all original offers; playback indices count only first exact speech items.
+	// Keep the complete initial snapshot and its source ordinals, including repeats.
 	private sealed class TerminalQueue(IReadOnlyList<string> initial)
 	{
-		// A finite web selection also uses readstart: keep its complete initial snapshot, including repeats.
 		public readonly List<(string Text, int Paragraph)> Items = initial.Select((text, ordinal) => (text, ordinal)).ToList();
-		private HashSet<string>? _keys;
 		public int Offered = initial.Count;
-
-		public bool Append(int seq, IReadOnlyList<string> texts)
-		{
-			if (seq < 0 || seq > Offered) { return false; }
-			int skip = Offered - seq;
-			if (skip >= texts.Count) { return false; }
-			// The sole web producer already collapses whitespace; compare its original wire payloads exactly.
-			_keys ??= new(Items.Select(item => item.Text), StringComparer.Ordinal);
-			int before = Items.Count;
-			for (int i = skip; i < texts.Count; i++)
-			{
-				int ordinal = Offered++;
-				string text = texts[i];
-				if (_keys.Add(text)) { Items.Add((text, ordinal)); }
-			}
-			return Items.Count != before;
-		}
-	}
-
-	public void Append(int seq, IReadOnlyList<string> texts)
-	{
-		if (!_streaming || _ended || _lost || !(IsReading || _interrupted) || _terminalQueue is not { } queue) { return; }
-		int before = queue.Offered;
-		bool added = queue.Append(seq, texts);
-		if (_readyGeneration != _generation || queue.Offered == before) { return; }
-		if (added) { _more.TrySetResult(); Changed?.Invoke(); }
-		// An empty playback queue still consumes duplicate-only offers and returns physical credit without a mark.
-		else if (_listening && _target >= _sentences.Count) { StateChanged?.Invoke(queue.Offered - 1, Listening); }
 	}
 
 	// Ends reading after the last held sentence; no more sentences are expected.
@@ -362,14 +321,6 @@ internal sealed partial class ReadingSession
 	{
 		if (!_streaming || _ended) { return; }
 		_ended = true;
-		_more.TrySetResult();
-	}
-
-	// Finishes held sentences and ends quietly after the page loses its terminal position.
-	public void PlaceLost()
-	{
-		if (!_streaming || _lost) { return; }
-		_lost = true;
 		_more.TrySetResult();
 	}
 

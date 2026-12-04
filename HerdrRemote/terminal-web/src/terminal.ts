@@ -34,7 +34,7 @@ type HostMessage =
   | { type: 'diag' }
   | { type: 'frames'; data: string[] }
   | { type: 'font'; size: number; lineHeight: number }
-  | { type: 'theme'; ground: string; ink: string; cursor: string; mark: string; lightMark: string; selection: string; ansi: ITheme;
+  | { type: 'theme'; ground: string; ink: string; cursor: string; lightMark: string; selection: string; ansi: ITheme;
       work: string; findMark: string; findLightMark: string; missingText: string; reloadText: string }
   | { type: 'reset'; address: string; images: string; fresh?: true; lease?: string }
   | { type: 'viewport'; height: number; fullHeight?: number; follow: boolean; top?: number }
@@ -47,7 +47,7 @@ type HostMessage =
   | { type: 'imageloading'; id: number; loading: boolean }
   | { type: 'clearmark' }
   | { type: 'reading'; active: boolean; id: number }
-  | { type: 'readstate'; id: number; seq: number; state: ReadState; history?: number[] }
+  | { type: 'readstate'; id: number; seq: number; state: ReadState }
   | { type: 'selaction'; action: MenuAction; id?: number; lease?: string }
   | { type: 'find'; text: string; retry?: boolean }
   | { type: 'findstep'; direction: -1 | 1 }
@@ -67,10 +67,8 @@ type ViewMessage =
   | { type: 'tap' }
   | { type: 'openlink'; url: string; share: boolean }
   | { type: 'readstart'; texts: string[] }
-  | { type: 'readadd'; id: number; seq: number; texts: string[] }
   | { type: 'readend'; id: number; truncated?: true }
-  | { type: 'readlost'; id: number }
-  | { type: 'marktap' | 'readstop'; id: number }
+  | { type: 'marktap'; id: number }
   | { type: 'rowclick'; column: number; row: number; cols: number; rows: number; mouse: string; sgr: boolean }
   | { type: 'swipe'; direction: -1 | 1 }
   | { type: 'wheel'; direction: 'up' | 'down'; lines: number; column: number; row: number }
@@ -147,7 +145,6 @@ bindTerminal(term);
 // C# sends theme in response to hello and on every theme change: terminal and placeholder backgrounds, selection and reading
 // highlights, ink and work colors, and missing-image labels. Wait for the initial theme before sending ready.
 let ground = '';
-let markColor = '';
 let lightMarkColor = '';
 // Find uses work-color highlights at the same two strengths as reading.
 let findMarkColor = '';
@@ -243,7 +240,6 @@ term.buffer.onBufferChange((buffer) => {
   }
   bufferChanged();
   ledger.reset();
-  reader.touch();
   repaint();
 });
 
@@ -857,23 +853,27 @@ const syncLeft = (): number => {
   return Math.max(syncSince !== 0 ? SYNC_MAX_MS - (now - syncSince) : 0, 0);
 };
 // Kept whenever the Pane is open, reading or not, so a reading started on a finished reply already knows the interface rows.
-const ledger = new RowLedger(term, syncLeft);
+const ledger = new RowLedger(term, syncLeft, () => {
+  if (reader.active) {
+    reader.locate();
+    readStamp++;
+    repaint();
+  }
+});
 const readingWait = (): number => {
   const now = performance.now();
   return Math.max(syncLeft(), resizeSince !== 0 ? RESIZE_MAX_MS - (now - resizeSince) : 0, ledger.resizeWait);
 };
 anchors.held = () => readingWait() > 0;
-// Connect terminal sentence intake, C# speech messages and reading highlights.
+anchors.lastWriteAt = () => lastWriteAt;
+// Connect terminal sentence capture, C# speech messages and reading highlights.
 const reader = new Reader({
   term,
   anchors,
   post: (message) => send(message as unknown as LeaseMessage, lease),
-  lastWriteAt: () => lastWriteAt,
-  syncLeft: readingWait,
   cursorVisible: () => cursorShown,
   ledger,
-  // Changes requested during overlay drawing belong to that frame; do not schedule another.
-  redraw: () => { readStamp++; if (!drawingOverlays) { repaint(); } },
+  redraw: () => { readStamp++; repaint(); },
 });
 const keyboardPan = new KeyboardPan(container, term, () => {
   tapRevision++;
@@ -925,7 +925,7 @@ function pinchValue(): number {
 
 // Track whether C# reports an active read and its ID.
 let reading = { active: false, id: 0 };
-// Timestamp of the last parsed output; sentence intake waits for text to settle.
+// Timestamp of the last parsed output; alignment waits for the layout to settle.
 let lastWriteAt = 0;
 // Defer C#'s reset until the new stream's first bytes arrive.
 let pendingReset: (() => void) | null = null;
@@ -999,15 +999,14 @@ function markCss(area: Area, color: string, layer = 10): string {
     + `top:${area.top * cellHeight}px;width:${(area.right - area.left) * cellWidth}px;height:${(area.bottom - area.top + 1) * cellHeight}px`;
 }
 
-// One read mark: a row of the sentence being spoken; it pulses while its audio loads, is steady while it plays and dimmer while paused.
+// Invert the spoken sentence; pulse while its audio loads and dim while paused.
 function addReadMark(wanted: Keyed[], area: Area, state: ReadState): void {
-  let css = markCss(area, markColor);
-  css += `;opacity:${state === 'paused' ? '0.5' : '1'}${state === 'waiting' ? ';animation:mark-pulse 1s ease-in-out infinite alternate' : ''}`;
+  const css = markCss(area, '#fff') + `;mix-blend-mode:difference;opacity:${state === 'paused' ? '0.5' : '1'}${state === 'waiting' ? ';animation:mark-pulse 1s ease-in-out infinite alternate' : ''}`;
   wanted.push({ key: `${term.buffer.active.viewportY + area.top}:${area.left}`, css });
 }
 
-// Draw pending sentences lightly and the current sentence strongly on top, using reader.pending and reader.mark.
-// Draw only proven tagged cells, never already-read text. Tapping the strong highlight pauses or resumes speech.
+// Draw every proven list sentence lightly and the current sentence inverted on top.
+// Tapping the strong highlight pauses or resumes speech.
 function showRead(): void {
   const drawn = `${screenStamp}:${readStamp}`;
   if (drawn === readDrawn) {
@@ -1045,7 +1044,6 @@ function repaint(): void {
     overlayFrame = window.requestAnimationFrame(() => drawOverlays(origin));
   }
 }
-let drawingOverlays = false;
 function drawOverlays(origin: string): void {
   if (origin !== lease) { return; }
   window.cancelAnimationFrame(overlayFrame);
@@ -1055,9 +1053,6 @@ function drawOverlays(origin: string): void {
   }
   showPlacements();
   showPlaceholders();
-  // Resolve dirty reading spans against this frame before drawing highlights; do not inspect partial frames.
-  drawingOverlays = true;
-  try { reader.frame(); } finally { drawingOverlays = false; }
   if (reader.active || readPool.size > 0 || readLightPool.size > 0) {
     showRead();
   }
@@ -1606,7 +1601,6 @@ function receive(message: HostMessage): void {
       document.documentElement.style.background = message.ground;
       document.body.style.background = message.ground;
       ground = message.ground;
-      markColor = message.mark;
       lightMarkColor = message.lightMark;
       findMarkColor = message.findMark;
       findLightMarkColor = message.findLightMark;
@@ -1681,8 +1675,6 @@ function receive(message: HostMessage): void {
         sgr = false;
         cursorShown = true;
         syncSince = 0;
-        // Reset removes cell tags and markers; reading can recover only by aligning its retained row text.
-        reader.reset();
         kittyStacks = { normal: [0], alternate: [0] };
         modesSent = '';
         scrolledBack = false;
@@ -1759,7 +1751,6 @@ function receive(message: HostMessage): void {
       repaint();
       break;
     case 'clearmark':
-      // Release reading sentences, tags and markers when C# stops or finishes the read.
       reader.clear();
       readStamp++;
       showRead();
@@ -1792,7 +1783,7 @@ function receive(message: HostMessage): void {
       break;
     case 'readstate':
       if (reading.active && message.id === reading.id) {
-        reader.setState(message.seq, message.state, message.history);
+        reader.setState(message.seq, message.state);
       }
       break;
   }
@@ -2067,7 +2058,7 @@ function onTouchEnd(event: TouchEvent): void {
           || mouse !== term.modes.mouseTrackingMode || encoding !== sgr
           || viewport !== buffer.viewportY || cols !== term.cols || rows !== term.rows || font !== term.options.fontSize
           || screen.left !== now.left || screen.top !== now.top || screen.width !== now.width || screen.height !== now.height || cell === null) { return; }
-        if (active) { send({ type: marked ? 'marktap' : 'readstop', id }, origin); return; }
+        if (active && marked) { send({ type: 'marktap', id }, origin); return; }
         // Handle openable/reloadable image taps before program mouse tracking, which would expand the underlying Claude Code message.
         // Leave loading or unrecoverable missing images to the program's mouse handling.
         if (!outside && image !== undefined && imageAt(x, y) === image && imageAction(image) !== 'none') { actOnImage(image, origin); return; }
@@ -2117,7 +2108,7 @@ Promise.all([fonts, themed]).then(() => {
   grid = gridNow();
   sendDocument({ type: 'ready', ...grid });
   sendCell();
-  term.onWriteParsed(() => { resizeSince = 0; bufferChanged(); ledger.written(); reader.touch(); });
+  term.onWriteParsed(() => { resizeSince = 0; bufferChanged(); ledger.written(); });
   term.onScroll(() => {
     tapRevision++;
     screenStamp++;
@@ -2126,15 +2117,19 @@ Promise.all([fonts, themed]).then(() => {
   });
   // Every reported viewport render draws the overlays in the same frame (drawOverlays).
   term.onRender(() => drawOverlays(renderLease));
-  // Grid changes from pinch, keyboard or rotation reflow text and cell tags; reading must resolve them again.
+  // Grid changes from pinch, keyboard or rotation reflow text and selection tags.
+  let previousCols = term.cols;
   term.onResize(() => {
+    if (term.cols !== previousCols) {
+      previousCols = term.cols;
+      anchors.resized();
+    }
     if (term.buffer.active.type === 'alternate') { resizeSince = performance.now(); }
     ledger.resized();
     tapRevision++;
     findEpoch++;
     bufferChanged();
     repaint();
-    reader.touch();
   });
   // Redraw after page visibility returns (backgrounded WebViews may skip frames) or a font finishes loading.
   document.addEventListener('visibilitychange', () => {
