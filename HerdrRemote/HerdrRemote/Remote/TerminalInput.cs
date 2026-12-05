@@ -16,11 +16,9 @@ internal sealed record TerminalModes(bool AppCursor, bool BracketedPaste, string
 // Keep encoding here: the core does not encode stream input.
 internal static class TerminalInput
 {
-	// Accept named keys ("esc", "tab", "enter", "backspace", arrows, "home", "end") or a single character.
-	// Prefix key-bar modifiers in ctrl+, alt+, shift+ order, for example "ctrl+c", "alt+up" or "ctrl+shift+x".
-	public static byte[] Key(string named, TerminalModes modes)
+	// Read repeated modifier prefixes in any order, including "shift+tab" from the key bar. The remainder is the key.
+	public static (string Key, bool Ctrl, bool Alt, bool Shift) Split(string named)
 	{
-		// Read repeated modifier prefixes in any order, including "shift+tab" from the key bar. The remainder is the key.
 		bool ctrl = false, alt = false, shift = false;
 		string key = named;
 		while (true)
@@ -30,6 +28,14 @@ internal static class TerminalInput
 			else if (key.StartsWith("shift+", StringComparison.Ordinal) && key.Length > 6) { (shift, key) = (true, key[6..]); }
 			else { break; }
 		}
+		return (key, ctrl, alt, shift);
+	}
+
+	// Accept named keys ("esc", "tab", "enter", "backspace", arrows, "home", "end") or a single character.
+	// Prefix key-bar modifiers in ctrl+, alt+, shift+ order, for example "ctrl+c", "alt+up" or "ctrl+shift+x".
+	public static byte[] Key(string named, TerminalModes modes)
+	{
+		(string key, bool ctrl, bool alt, bool shift) = Split(named);
 		// xterm modifier parameter: 1 + shift (1) + alt (2) + ctrl (4).
 		int mods = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
 		bool kitty = (modes.Kitty & 1) != 0;

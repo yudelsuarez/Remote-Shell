@@ -76,6 +76,9 @@ public partial class Pane : ContentPage, IQueryAttributable
 #endif
 	// Find in terminal's bar floats below the header (OpenFind, CloseFind).
 	private bool _finding;
+
+	private (InputView Field, string Text, int Start, int Length, int Anchor)? _traySelection;
+
 	// Shared reading session for marked blocks, text from a selected position, or visible terminal text.
 	private readonly ReadingSession _reader = App.Reading;
 	private CancellationTokenSource? _acquisition;
@@ -223,13 +226,9 @@ public partial class Pane : ContentPage, IQueryAttributable
 			_leadRoom = room;
 			FitPill();
 		};
-		Bar.KeysSent += keys =>
-		{
-			Input.ResetComposition();
-			foreach (string key in keys) { Send(TerminalInput.Key(key, Screen.Modes)); }
-		};
-		Bar.TextSent += text => { Input.ResetComposition(); Send(TerminalInput.Text(text, false, Screen.Modes)); };
-		Bar.SequenceSent += items => { Input.ResetComposition(); Send(Shortcuts.Encode(items, Screen.Modes)); };
+		Bar.KeysSent += keys => RouteTrayInput(keys: keys);
+		Bar.TextSent += text => RouteTrayInput(text: text);
+		Bar.SequenceSent += items => RouteTrayInput(sequence: items);
 		Bar.DPadTapped += () =>
 		{
 			Pad.IsVisible = !Pad.IsVisible;
@@ -237,13 +236,9 @@ public partial class Pane : ContentPage, IQueryAttributable
 			if (Pad.IsVisible) { Pad.Place(); }
 		};
 		// The pad's keys take the key bar's Ctrl / Alt / Shift like its own keys; the broom is already Ctrl+C and goes as it is.
-		Pad.KeySent += key =>
-		{
-			Input.ResetComposition();
-			Send(TerminalInput.Key(key == "ctrl+c" ? key : Bar.Modify(key) ?? key, Screen.Modes));
-		};
-		Pad.SequenceSent += items => { Input.ResetComposition(); Send(Shortcuts.Encode(items, Screen.Modes)); };
-		Bar.PageScrolled += Screen.ScrollPage;
+		Pad.KeySent += key => RouteTrayInput(keys: [key == "ctrl+c" ? key : Bar.Modify(key) ?? key]);
+		Pad.SequenceSent += items => RouteTrayInput(sequence: items);
+		Bar.PageScrolled += direction => RouteTrayInput(page: direction);
 		Bar.BottomTapped += Screen.ScrollToBottom;
 		Bar.AttachTapped += Bar_AttachTapped;
 		Screen.MarkTapped += id => { if (OwnReading && id == Screen.ReadingId) { _reader.TogglePause(); } };
@@ -1213,6 +1208,121 @@ public partial class Pane : ContentPage, IQueryAttributable
 	{
 		ClaimSize();
 	}
+
+	#region Tray input
+
+	private void RouteTrayInput(string[]? keys = null, string? text = null, IReadOnlyList<ShortcutItem>? sequence = null, string? page = null)
+	{
+		// Keep the same target for the whole key press or sequence, even when Find's Return dismisses the keyboard.
+		if (TrayTarget(this) is { } target)
+		{
+			if (keys is not null) { foreach (string key in keys) { DispatchTrayItem(target, key, false); } }
+			if (text is not null) { DispatchTrayItem(target, text, true); }
+			if (sequence is not null) { foreach (ShortcutItem item in sequence) { DispatchTrayItem(target, item.Value, item.Type == "text"); } }
+			if (page is not null)
+			{
+				string key = page == "up" ? "pageup" : "pagedown";
+				DispatchTrayItem(target, Bar.Modify(key) ?? key, false);
+			}
+			return;
+		}
+
+		if (page is not null) { Screen.ScrollPage(page); return; }
+		Input.ResetComposition();
+		if (keys is not null) { foreach (string key in keys) { Send(TerminalInput.Key(key, Screen.Modes)); } }
+		if (text is not null) { Send(TerminalInput.Text(text, false, Screen.Modes)); }
+		if (sequence is not null) { Send(Shortcuts.Encode(sequence, Screen.Modes)); }
+	}
+
+	private static InputView? TrayTarget(IVisualTreeElement element)
+	{
+		if (element is InputView { IsFocused: true } field) { return field; }
+		foreach (IVisualTreeElement child in element.GetVisualChildren())
+		{
+			if (TrayTarget(child) is { } target) { return target; }
+		}
+		return null;
+	}
+
+	private void DispatchTrayItem(InputView target, string value, bool isText)
+	{
+		(string key, bool ctrl, bool alt, bool shift) = isText ? (value, false, false, false) : TerminalInput.Split(value);
+		if (ctrl || alt || (!isText && key == "tab")) { return; }
+		if (!isText && (key == "esc" || key == "enter" && target is Entry))
+		{
+			_traySelection = null;
+			if (key == "enter") { ((IEntryController)target).SendCompleted(); }
+			_ = HideKeyboardAsync();
+			return;
+		}
+
+		string text = target.Text ?? "";
+		int start = Math.Clamp(target.CursorPosition, 0, text.Length);
+		int length = Math.Clamp(target.SelectionLength, 0, text.Length - start);
+		int end = start + length;
+		string? insertion = isText || (key.Length > 0 && StringInfo.GetNextTextElementLength(key) == key.Length) ? (shift ? key.ToUpperInvariant() : key) : key == "enter" && target is Editor ? "\n" : null;
+		if (insertion is not null || key is "backspace" or "delete")
+		{
+			_traySelection = null;
+			if (insertion is null && length == 0)
+			{
+				if (key == "backspace") { start = StepTrayCharacter(text, start, false); }
+				else { end = StepTrayCharacter(text, end, true); }
+			}
+			if (start != end || insertion is { Length: > 0 })
+			{
+				target.Text = string.Concat(text.AsSpan(0, start), insertion, text.AsSpan(end));
+				SetTraySelection(target, start + (insertion?.Length ?? 0), 0);
+			}
+			return;
+		}
+
+		// MAUI exposes the sorted range, not which edge was extended.
+		int anchor = _traySelection is { } previous && previous.Field == target && previous.Text == text && previous.Start == start && previous.Length == length ? previous.Anchor : start;
+		int caret = anchor == start ? end : start;
+		int? next = key switch
+		{
+			"left" => !shift && length > 0 ? start : StepTrayCharacter(text, caret, false),
+			"right" => !shift && length > 0 ? end : StepTrayCharacter(text, caret, true),
+			"home" => text.AsSpan(0, caret).LastIndexOfAny('\r', '\n') + 1,
+			"end" => text.AsSpan(caret).IndexOfAny('\r', '\n') is int lineEnd and >= 0 ? caret + lineEnd : text.Length,
+			"pageup" => 0,
+			"pagedown" => text.Length,
+			"up" => target is Entry ? 0 : TrayLineOffset(target, caret, false),
+			"down" => target is Entry ? text.Length : TrayLineOffset(target, caret, true),
+			_ => null,
+		};
+		if (next is not { } position) { return; }
+		start = shift ? Math.Min(anchor, position) : position;
+		length = shift ? Math.Abs(position - anchor) : 0;
+		SetTraySelection(target, start, length);
+		_traySelection = shift ? (target, text, start, length, anchor) : null;
+	}
+
+	private static int StepTrayCharacter(string text, int offset, bool forward)
+	{
+		if (forward) { return offset + StringInfo.GetNextTextElementLength(text.AsSpan(offset)); }
+		int previous = 0;
+		for (int index = 0; index < offset; index += StringInfo.GetNextTextElementLength(text.AsSpan(index)))
+		{
+			previous = index;
+		}
+		return previous;
+	}
+
+	private static void SetTraySelection(InputView target, int start, int length)
+	{
+		if (target.CursorPosition != start)
+		{
+			target.SelectionLength = 0;
+			target.CursorPosition = start;
+		}
+		target.SelectionLength = length;
+	}
+
+	private static partial int TrayLineOffset(InputView target, int offset, bool down);
+
+	#endregion Tray input
 
 	// Hides the soft keyboard through the shared popup path (Unfocus alone leaves the Android keyboard up).
 	private async Task HideKeyboardAsync()

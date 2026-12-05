@@ -72,6 +72,8 @@ internal sealed partial class ReadingSession
 		foreach (var (command, target) in _commands) { command.RemoveTarget(target); command.Enabled = false; target.Dispose(); }
 		_commands.Clear();
 		MPNowPlayingInfoCenter.DefaultCenter.NowPlaying = new MPNowPlayingInfo();
+		// Dictation still holds the microphone: deactivating the shared session would stop it. The mic deactivates it when it ends.
+		if (MicEngine.Running) { return; }
 		AVAudioSession.SharedInstance().SetActive(false, AVAudioSessionSetActiveOptions.NotifyOthersOnDeactivation, out NSError? error);
 		if (error is not null) { System.Diagnostics.Debug.WriteLine("[ReadingSession] audio deactivation failed"); }
 	}

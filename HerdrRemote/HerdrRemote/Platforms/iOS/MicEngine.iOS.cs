@@ -13,6 +13,9 @@ internal sealed class MicEngine
 	private NSObject? _interruption;
 	private long _levelAt;
 
+	// True while any MicEngine holds the microphone; a reading that ends then leaves the audio session to it.
+	public static bool Running { get; private set; }
+
 	// The whole mic stopped by the system (a call, Siri): dictation ends and keeps its text.
 	public event Action? Interrupted;
 
@@ -57,6 +60,7 @@ internal sealed class MicEngine
 			return false;
 		}
 		_engine = engine;
+		Running = true;
 		_interruption = AVAudioSession.Notifications.ObserveInterruption((_, e) =>
 		{
 			if (e.InterruptionType == AVAudioSessionInterruptionType.Began) { MainThread.BeginInvokeOnMainThread(() => Interrupted?.Invoke()); }
@@ -71,6 +75,7 @@ internal sealed class MicEngine
 		if (_engine is { } engine)
 		{
 			_engine = null;
+			Running = false;
 			engine.InputNode.RemoveTapOnBus(0);
 			engine.Stop();
 			engine.Dispose();
