@@ -18,18 +18,18 @@
                 <Button x:Name="Btn_Language" Grid.Column="3" Style="{StaticResource Draft.Chip}" Clicked="Language_Clicked"/>
                 <Label x:Name="Lbl_Provider" Grid.Column="4" Style="{StaticResource Draft.Provider}"/>
             </Grid>
-            <Grid x:Name="StatusRow" Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">
+            <Border Grid.Row="1" Style="{StaticResource Draft.Box}">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="Live_Tapped"/>
+                </Border.GestureRecognizers>
+                <Grid>
+                    <Editor x:Name="Field" AutomationId="DictationDraft" Style="{StaticResource Draft.Editor}" TextChanged="Field_TextChanged"/>
+                    <Label x:Name="Lbl_Live" Style="{StaticResource Draft.LiveText}" IsVisible="False"/>
+                </Grid>
+            </Border>
+            <Grid x:Name="StatusRow" Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">
                 <Label x:Name="Lbl_Status" Grid.Column="0" Style="{StaticResource Draft.Notice}"/>
                 <Button x:Name="Btn_Retry" Grid.Column="1" Style="{StaticResource TrayKey}" IsVisible="False" Clicked="Retry_Clicked"/>
-            </Grid>
-            <Grid Grid.Row="2">
-                <Editor x:Name="Field" AutomationId="DictationDraft" Style="{StaticResource Draft.Editor}" TextChanged="Field_TextChanged"/>
-                <Border x:Name="LiveBox" Style="{StaticResource Draft.Live}" IsVisible="False">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="Live_Tapped"/>
-                    </Border.GestureRecognizers>
-                    <Label x:Name="Lbl_Live" Style="{StaticResource Draft.LiveText}"/>
-                </Border>
             </Grid>
             <Grid x:Name="Actions" Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
                 <Button x:Name="Btn_Discard" Grid.Column="0" Text="&#xE91D;" Style="{StaticResource TrayKey.Icon}" Clicked="Discard_Clicked"/>

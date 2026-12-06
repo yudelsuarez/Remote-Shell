@@ -780,15 +780,24 @@ internal sealed class HerdrAgents
 			// Strip leading title marks (spinners, stars and path prefixes ~ or /).
 			// A Windows path, user@host string or bare program name/key is not a meaningful session title.
 			string live = Live(record["title"]?.GetValue<string>() ?? "");
-			// A program built on pi that keeps pi's default title ("π - <folder>", gentle-shell) shows its own name there, not pi's.
-			// Listing Gentle Shell for launch does not change how its titles are interpreted.
-			string? titleKey = listed?.Key == "gentle-shell" ? "agent" : listed?.Key;
-			bool piTitle = titleKey == "agent" && live.StartsWith("π - ", StringComparison.Ordinal);
-			if (piTitle) { live = listed!.Value.Name; }
 			titles[address] = live;
+			const string piPrefix = "π - ";
+			string? piName = null;
+			if (listed is { Key: "pi" or "gentle-shell" } piProgram && live.StartsWith(piPrefix, StringComparison.Ordinal) && FolderOf(address) is { } cwd)
+			{
+				// Strip only the known folder suffix; a session name can contain the same separator.
+				string folder = RemotePath.Name(cwd, RemotePath.IsWindows(cwd));
+				ReadOnlySpan<char> title = live.AsSpan(piPrefix.Length);
+				string suffix = $" - {folder}";
+				piName = title.SequenceEqual(folder) ? piProgram.Name : title.Length > suffix.Length && title.EndsWith(suffix, StringComparison.Ordinal) ? title[..^suffix.Length].ToString() : null;
+				live = piName ?? live;
+			}
+			bool genericPiTitle = listed?.Key == "agent" && live.StartsWith(piPrefix, StringComparison.Ordinal);
+			if (genericPiTitle) { live = listed!.Value.Name; }
+			// Listing Gentle Shell for launch does not change its bare-title filter.
+			string? titleKey = listed?.Key == "gentle-shell" ? "agent" : listed?.Key;
 			fgNames[address] = ForegroundName(record);
-			bool telling = piTitle || live.Length > 0 && live != listed?.Name && !(live.Length > 2 && char.IsAsciiLetter(live[0]) && live[1] == ':' && live[2] == '\\')
-				&& !live.Contains('@', StringComparison.Ordinal) && !string.Equals(live, titleKey, StringComparison.OrdinalIgnoreCase);
+			bool telling = piName is not null || genericPiTitle || live.Length > 0 && live != listed?.Name && !(live.Length > 2 && char.IsAsciiLetter(live[0]) && live[1] == ':' && live[2] == '\\') && !live.Contains('@', StringComparison.Ordinal) && !string.Equals(live, titleKey, StringComparison.OrdinalIgnoreCase);
 			// Match herdr-app's agent labels: prefer a meaningful agent title for unnamed or program-named tabs and multi-agent tabs.
 			// Otherwise use the tab name, then its automatic position number.
 			// For a terminal without a known tab, use the normalized title, then the program name.

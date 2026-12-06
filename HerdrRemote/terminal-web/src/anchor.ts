@@ -99,7 +99,7 @@ const RESIZE_SETTLE_QUIET_MS = 300; // Match the reading quiet time after output
 type Line = { _data: Uint32Array; _extendedAttrs: Record<string, { underlineColor: number; underlineStyle: number; urlId: number; clone(): unknown } | undefined> };
 type TagMap = Map<number, Point[]>;
 
-export type CellTags = { ids: number[]; owned: Set<number>; valid: boolean };
+export type CellTags = { keys: (number | string)[]; owned: Set<number>; valid: boolean };
 
 export class Anchors {
   // Disable tag lookup after any tag fails public-API readback, indicating incompatible xterm.js internals.
@@ -319,28 +319,34 @@ export class Anchors {
     return null;
   }
 
-  // Tag selection cells end to end without replacing reader tags or program attributes.
+  // Keep text instead of a tag where the program already uses the tag's attribute slot.
   cover(cells: Cell[]): CellTags {
-    const tags: CellTags = { ids: [], owned: new Set(), valid: this.tagsOn };
+    const tags: CellTags = { keys: [], owned: new Set(), valid: this.tagsOn };
     for (const cell of cells) {
       const line = this.lineAt(cell.row);
       if (line === undefined) { tags.valid = false; continue; }
       let id = this.tagAt(line, cell.col);
       if (id === 0) {
+        if ((line._data[cell.col * 3 + 2] & HAS_EXT) !== 0) {
+          tags.keys.push(cell.ch);
+          continue;
+        }
         id = this.nextId;
         this.nextId = this.nextId + 2 > ID_MASK - 2 ? 2 : this.nextId + 2;
         if (!this.writeTag(cell.row, cell.col, id)) { tags.valid = false; }
         else { tags.owned.add(id); }
       }
-      tags.ids.push(id);
+      tags.keys.push(id);
     }
     return tags;
   }
 
   covered(tags: CellTags, cells: Cell[]): boolean {
-    return tags.valid && this.tagsOn && cells.length === tags.ids.length && cells.every((cell, i) => {
+    return tags.valid && this.tagsOn && cells.length === tags.keys.length && cells.every((cell, i) => {
+      const key = tags.keys[i];
+      if (typeof key === 'string') { return cell.ch === key; }
       const line = this.lineAt(cell.row);
-      return line !== undefined && this.tagAt(line, cell.col) === tags.ids[i];
+      return line !== undefined && this.tagAt(line, cell.col) === key;
     });
   }
 

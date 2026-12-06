@@ -10,6 +10,7 @@ public partial class DictationDraft : ContentView
 	// Characters kept after the caret mark when dictation resumes inside the text.
 	private const int LiveAfter = 60;
 	private bool _setting;
+	private bool _focusWhenEditing;
 	private DictationState _state = DictationState.Closed;
 	private readonly Thickness _cardPadding;
 
@@ -77,7 +78,7 @@ public partial class DictationDraft : ContentView
 		DictationState state = session.State;
 		_state = state;
 		IsVisible = state != DictationState.Closed;
-		if (state == DictationState.Closed) { return; }
+		if (state == DictationState.Closed) { _focusWhenEditing = false; return; }
 		bool listening = state == DictationState.Listening;
 		bool transcribing = state == DictationState.Transcribing;
 		Lbl_State.Text = listening ? i18n.Translate("Listening…") : transcribing ? i18n.Translate("Transcribing…") : i18n.Translate("Editing — tap the mic to keep dictating");
@@ -96,8 +97,8 @@ public partial class DictationDraft : ContentView
 		Lbl_Status.SetAppThemeColor(Label.TextColorProperty, App.Res<Color>(session.StatusIsError ? "Need" : "Ink2"), App.Res<Color>(session.StatusIsError ? "NeedDark" : "Ink2Dark"));
 		Btn_Retry.IsVisible = session.CanRetry;
 		string text = session.Text;
-		LiveBox.IsVisible = listening || transcribing;
-		Field.IsVisible = !LiveBox.IsVisible;
+		Lbl_Live.IsVisible = listening || transcribing;
+		Field.IsVisible = !Lbl_Live.IsVisible;
 		if (listening) { ShowLive(text, session.LiveSpan, session.InsertAt); }
 		else if (!transcribing && Field.Text != text)
 		{
@@ -107,13 +108,7 @@ public partial class DictationDraft : ContentView
 		}
 		bool any = text.Trim().Length > 0;
 		Btn_Send.IsEnabled = Btn_SendEnter.IsEnabled = any && !transcribing;
-		if (_focusWhenEditing && state == DictationState.Editing)
-		{
-			_focusWhenEditing = false;
-			Field.Focus();
-			// The caret at the end of the text (the editor would put it first), so the next dictation or typing goes on from there.
-			Field.CursorPosition = Field.Text?.Length ?? 0;
-		}
+		if (_focusWhenEditing && state == DictationState.Editing) { FocusWhenEditing(); }
 	}
 
 	// The level meter: five bars lit by the input level, the lowest first.
@@ -151,10 +146,13 @@ public partial class DictationDraft : ContentView
 		Lbl_Live.FormattedText = formatted;
 	}
 
-	// A tap on the live text: once listening has stopped and the editor shows, it takes focus (the system keyboard comes up for it).
-	public void FocusWhenEditing() => _focusWhenEditing = true;
-
-	private bool _focusWhenEditing;
+	public void FocusWhenEditing()
+	{
+		_focusWhenEditing = _state != DictationState.Editing;
+		if (_focusWhenEditing) { return; }
+		Field.Focus();
+		Field.CursorPosition = Text.Length;
+	}
 
 	private void Field_TextChanged(object? sender, TextChangedEventArgs e)
 	{
@@ -164,7 +162,10 @@ public partial class DictationDraft : ContentView
 		Btn_Send.IsEnabled = Btn_SendEnter.IsEnabled = any;
 	}
 
-	private void Live_Tapped(object? sender, TappedEventArgs e) => LiveTapped?.Invoke();
+	private void Live_Tapped(object? sender, TappedEventArgs e)
+	{
+		if (Lbl_Live.IsVisible) { LiveTapped?.Invoke(); }
+	}
 	private void Send_Clicked(object? sender, EventArgs e) => SendTapped?.Invoke(false);
 	private void SendEnter_Clicked(object? sender, EventArgs e) => SendTapped?.Invoke(true);
 	private void Discard_Clicked(object? sender, EventArgs e) => DiscardTapped?.Invoke();

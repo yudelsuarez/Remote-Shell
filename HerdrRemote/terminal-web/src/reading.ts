@@ -295,7 +295,7 @@ export class Reader {
   // ---- the sentences of the terminal ----------------------------------------------------------------------------------------------
 
   // Read at most limit sentences between exclusive cell bounds, in stream order within the starting panel.
-  // A floating element stops scanning the snapshot.
+  // In Read from here, a floating element stops scanning the snapshot.
   private candidates(after: Point, until: Point, limit: number, includeInterface: boolean): Candidate[] {
     const term = this.deps.term;
     const buffer = term.buffer.active;
@@ -303,7 +303,7 @@ export class Reader {
     const list: Candidate[] = [];
     let barrier = false;
     const lastRow = Math.min(until.row, buffer.length - 1);
-    const cursor = this.deps.cursorVisible() ? buffer.baseY + buffer.cursorY : -1;
+    const cursor = !includeInterface && this.deps.cursorVisible() ? buffer.baseY + buffer.cursorY : -1;
     // Stop at the program's standing interface and skip carried interface rows even in scrollback.
     const ledger = this.deps.ledger;
     const col = Math.max(0, after.col);
@@ -349,18 +349,20 @@ export class Reader {
           if (blank || outside || (row === after.row && x <= after.col) || (row === until.row && x >= until.col)) { cells[x] = ' '; }
         }
       }
-      // Stop at floating elements; exclude background bands such as user messages and input boxes from speech.
-      for (let i = 0; i < rows.length && !barrier; i++) {
-        const kind = rows[i].some((c) => c.trim() !== '') ? bandAt(from + i, panelLeft, panelRight) : 'none';
-        if (kind === 'float') {
-          barrier = true;
-          for (let k = i; k < rows.length; k++) {
-            rows[k] = rows[k].map(() => ' ');
-            shape[k] = rows[k];
+      if (!includeInterface) {
+        // Stop at floating elements; exclude background bands such as user messages and input boxes from speech.
+        for (let i = 0; i < rows.length && !barrier; i++) {
+          const kind = rows[i].some((c) => c.trim() !== '') ? bandAt(from + i, panelLeft, panelRight) : 'none';
+          if (kind === 'float') {
+            barrier = true;
+            for (let k = i; k < rows.length; k++) {
+              rows[k] = rows[k].map(() => ' ');
+              shape[k] = rows[k];
+            }
+          } else if (kind === 'row') {
+            rows[i] = rows[i].map(() => ' ');
+            shape[i] = rows[i];
           }
-        } else if (kind === 'row') {
-          rows[i] = rows[i].map(() => ' ');
-          shape[i] = rows[i];
         }
       }
       const rect = { top: Math.max(0, panelTop - from), bottom: Math.min(rows.length, region.bottom - from), left: panelLeft, right: panelRight };

@@ -20,11 +20,13 @@ public partial class Pane
 		Draft.DiscardTapped += Draft_DiscardTapped;
 		Draft.LanguageTapped += App.Dictation.SwitchLanguage;
 		Draft.RetryTapped += () => _ = App.Dictation.RetryAsync(Draft.Caret);
-		Draft.LiveTapped += async () =>
-		{
-			Draft.FocusWhenEditing();
-			await App.Dictation.StopAsync();
-		};
+		Draft.LiveTapped += async () => await FocusDraftAsync();
+	}
+
+	private async Task FocusDraftAsync()
+	{
+		Draft.FocusWhenEditing();
+		if (App.Dictation.State == DictationState.Listening) { await App.Dictation.StopAsync(); }
 	}
 
 	// A lease started: the draft of this pane shows again, and the session's changes are followed.
@@ -53,7 +55,7 @@ public partial class Pane
 			App.Dictation.Alert -= DictationAlert;
 		}
 		App.Dictation.Leave();
-		Draft.IsVisible = false;
+		Draft.Render(App.Dictation);
 		Bar.ShowDictation(false, false);
 	}
 

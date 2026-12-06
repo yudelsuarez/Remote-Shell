@@ -55,7 +55,11 @@ public static class MauiProgram
 			// Remove MAUI's floating Done button below the keys. The keyboard key dismisses the keyboard for every pane input.
 			Microsoft.Maui.Handlers.EditorHandler.Mapper.AppendToMapping("NoDoneBar", (handler, view) =>
 			{
-				if (view is Editor { AutomationId: "DictationDraft" } && handler.PlatformView.InputAccessoryView is not null)
+				if (view is not Editor { AutomationId: "DictationDraft" }) { return; }
+
+				handler.PlatformView.TextContainerInset = UIKit.UIEdgeInsets.Zero;
+				handler.PlatformView.TextContainer.LineFragmentPadding = 0;
+				if (handler.PlatformView.InputAccessoryView is not null)
 				{
 					handler.PlatformView.InputAccessoryView = null;
 					if (handler.PlatformView.IsFirstResponder) { handler.PlatformView.ReloadInputViews(); }
@@ -100,6 +104,7 @@ public static class MauiProgram
 			{
 				handler.PlatformView.Background = null;
 				handler.PlatformView.BackgroundTintList = null;
+				if (view is Editor { AutomationId: "DictationDraft" }) { handler.PlatformView.SetPadding(0, 0, 0, 0); }
 				UnfocusWhenKeyboardGoes(handler.PlatformView, view);
 			});
 			static void UnfocusWhenKeyboardGoes(Android.Widget.EditText et, IView view)

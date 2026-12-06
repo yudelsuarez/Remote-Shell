@@ -1340,9 +1340,15 @@ public partial class Pane : ContentPage, IQueryAttributable
 	private async void Bar_KeyboardTapped()
 	{
 		if (!Current(Origin) || !App.Herdr.Agents.Foreground || Screen.Held) { return; }
-		if (_keyboardUp)
+		bool draftOpen = Draft.IsVisible;
+		if (_keyboardUp && (!draftOpen || Draft.IsFieldFocused))
 		{
 			await HideKeyboardAsync();
+			return;
+		}
+		if (draftOpen)
+		{
+			await FocusDraftAsync();
 			return;
 		}
 		Input.Open();

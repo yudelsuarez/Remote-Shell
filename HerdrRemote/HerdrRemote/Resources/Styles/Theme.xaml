@@ -1068,16 +1068,15 @@
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontAutoScalingEnabled" Value="False"/>
         <Setter Property="AutoSize" Value="TextChanges"/>
-        <Setter Property="MinimumHeightRequest" Value="52"/>
-        <Setter Property="MaximumHeightRequest" Value="132"/>
         <Setter Property="IsSpellCheckEnabled" Value="True"/>
         <Setter Property="IsTextPredictionEnabled" Value="True"/>
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Ink}, Dark={StaticResource InkDark}}"/>
         <Setter Property="PlaceholderColor" Value="{AppThemeBinding Light={StaticResource Ink3}, Dark={StaticResource Ink3Dark}}"/>
-        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource FieldFill}, Dark={StaticResource FieldFillDark}}"/>
+        <Setter Property="BackgroundColor" Value="Transparent"/>
     </Style>
-    <Style x:Key="Draft.Live" TargetType="Border" BasedOn="{StaticResource Fld}">
+    <Style x:Key="Draft.Box" TargetType="Border" BasedOn="{StaticResource Fld}">
         <Setter Property="MinimumHeightRequest" Value="52"/>
+        <Setter Property="MaximumHeightRequest" Value="132"/>
         <Setter Property="Padding" Value="10,8"/>
         <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Acc}, Dark={StaticResource AccDark}}"/>
         <Setter Property="StrokeShape">
