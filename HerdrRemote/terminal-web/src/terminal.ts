@@ -99,7 +99,9 @@ declare global {
 // xterm.js imposes no lower bound itself.
 const FONT_SIZE_MIN = 1;
 const FONT_SIZE_MAX = 24;
-const LONG_PRESS_MS = 500;
+// Hold thresholds for Paste and word selection are intentionally distinct.
+const PASTE_HOLD_MS = 250;
+const WORD_HOLD_MS = 500;
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 24;
 const TOUCH_SLOP_PX = 10;
@@ -226,6 +228,7 @@ term.parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
   return true;
 });
 term.parser.registerEscHandler({ final: 'c' }, () => {
+  if (selection.active) { selection.clear(); }
   retireWheel();
   sgr = false;
   cursorShown = true;
@@ -800,7 +803,7 @@ let lastTap: { time: number; x: number; y: number; revision: number; deliver: ()
 let tapRevision = 0;
 // Single taps wait for double-tap arbitration; a distant second touch delivers the first instead of losing it.
 let tapTimer: number | undefined;
-// Start selection after a stationary LONG_PRESS_MS hold; movement, a second finger or early release cancels the timer.
+// Movement, a second finger or early release cancels the hold timer.
 let pressTimer: number | undefined;
 let selectionMenu: MenuState = null;
 let selectionMenuShown = '';
@@ -824,6 +827,7 @@ const selection = new Selection({
   anchors,
   revision: () => bufferStamp,
   cellAt,
+  visibleRows: () => keyboardPan.visibleRows,
   paragraphAt,
   copy: (text) => send({ type: 'copy', text }, selectionLease),
   paste: () => send({ type: 'paste' }, selectionLease),
@@ -886,7 +890,10 @@ const keyboardPan = new KeyboardPan(container, term, () => {
   const y = term.buffer.active.viewportY;
   return { first: hit.areas[0].top - y, last: hit.areas[hit.areas.length - 1].bottom - y };
 });
-term.buffer.onBufferChange(retireWheel);
+term.buffer.onBufferChange(() => {
+  if (selection.active) { selection.clear(); }
+  retireWheel();
+});
 // Hide the selection menu while a scroll or pinch moves the screen.
 let screenMoving = false;
 
@@ -1661,6 +1668,7 @@ function receive(message: HostMessage): void {
       pendingReset = () => term.write('', () => {
         if (run !== resetRun) { return; }
         renderLease = origin;
+        if (selection.active) { selection.clear(); }
         term.reset();
         ledger.replaced(address !== '' && currentAddress === address);
         findEpoch++;
@@ -1799,7 +1807,7 @@ function onTouchStart(event: TouchEvent): void {
   const first = event.touches[0];
   if (!gesture.twoFingers && [...event.touches].some((touch) => !keyboardPan.containsY(touch.clientY))) {
     window.clearTimeout(pressTimer);
-    if (gesture.owner === 'selection') { selection.release(); }
+    if (gesture.owner === 'selection') { selection.release(false); }
     gesture.lease = origin;
     gesture.owner = 'covered';
     return;
@@ -1830,19 +1838,24 @@ function onTouchStart(event: TouchEvent): void {
     };
     const hit = selection.active ? selection.touchStart(first.clientX, first.clientY) : '';
     gesture.owner = hit === 'handle' ? 'selection' : hit;
-    // A long press outside the selection replaces it with a new selection.
-    if (hit === '' || hit === 'outside') {
+    const blank = hit === '' ? selection.blankAt(first.clientX, first.clientY) : null;
+    if (blank !== null) {
       const press = gesture;
-      pressTimer = window.setTimeout(() => {
-        if (origin !== lease || gesture !== press) { return; }
-        if (!gesture.moved && !gesture.twoFingers) {
-          window.clearTimeout(tapTimer);
-          lastTap = null;
-          gesture.owner = 'selection';
-          selectionLease = origin;
-          selection.begin(gesture.startX, gesture.startY);
+      // Text moving under the finger never cancels a hold. A blank that became text waits the rest of the word hold; then
+      // begin() decides from what is there.
+      const hold = (early: boolean): void => {
+        if (origin !== lease || gesture !== press || selection.active || gesture.moved || gesture.twoFingers || contacts !== 1) { return; }
+        if (early && selection.blankAt(press.startX, press.startY) === false) {
+          pressTimer = window.setTimeout(hold, WORD_HOLD_MS - PASTE_HOLD_MS, false);
+          return;
         }
-      }, LONG_PRESS_MS);
+        window.clearTimeout(tapTimer);
+        lastTap = null;
+        gesture.owner = 'selection';
+        selectionLease = origin;
+        selection.begin(gesture.startX, gesture.startY);
+      };
+      pressTimer = window.setTimeout(hold, blank ? PASTE_HOLD_MS : WORD_HOLD_MS, blank);
     }
   } else if (event.touches.length === 2) {
     gesture.lease = origin;
@@ -1850,7 +1863,7 @@ function onTouchStart(event: TouchEvent): void {
     // A second finger always starts a pinch. Release any dragged handle; the final lift ends the pinch
     // (badge and font), rather than acting on selection or its menu.
     if (gesture.owner === 'selection') {
-      selection.release();
+      selection.release(false);
     }
     gesture.owner = '';
     const second = event.touches[1];
@@ -1989,12 +2002,14 @@ function onTouchEnd(event: TouchEvent): void {
   if (gesture.owner === 'covered') { return; }
   // Release the selected handle or long press and show the menu.
   if (gesture.owner === 'selection') {
-    selection.release();
+    selection.release(ended);
     return;
   }
-  // An outside tap clears selection without another action; an outside scroll or pinch preserves it.
-  if (gesture.owner === 'outside' && !reading.active && !gesture.moved && !gesture.twoFingers) {
-    if (ended) {
+  // An outside tap may clear selection; releasing a stationary hold is not a tap.
+  if (gesture.owner === 'outside' && !gesture.moved && !gesture.twoFingers && ended) {
+    const elapsed = event.timeStamp - gesture.startTime;
+    if (elapsed >= WORD_HOLD_MS || (elapsed >= PASTE_HOLD_MS && selection.blankAt(gesture.startX, gesture.startY) === true)) { return; }
+    if (!reading.active) {
       selection.clear();
     }
   }

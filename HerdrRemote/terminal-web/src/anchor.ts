@@ -99,7 +99,7 @@ const RESIZE_SETTLE_QUIET_MS = 300; // Match the reading quiet time after output
 type Line = { _data: Uint32Array; _extendedAttrs: Record<string, { underlineColor: number; underlineStyle: number; urlId: number; clone(): unknown } | undefined> };
 type TagMap = Map<number, Point[]>;
 
-export type CellTags = { keys: (number | string)[]; owned: Set<number>; valid: boolean };
+export type CellTags = { keys: number[]; cells: Cell[]; owned: Set<number>; valid: boolean };
 
 export class Anchors {
   // Disable tag lookup after any tag fails public-API readback, indicating incompatible xterm.js internals.
@@ -319,16 +319,16 @@ export class Anchors {
     return null;
   }
 
-  // Keep text instead of a tag where the program already uses the tag's attribute slot.
-  cover(cells: Cell[]): CellTags {
-    const tags: CellTags = { keys: [], owned: new Set(), valid: this.tagsOn };
+  // A zero key uses text alone because the program already owns the attribute slot.
+  cover(cells: Cell[], previous?: CellTags): CellTags {
+    const tags: CellTags = { keys: [], cells, owned: new Set(), valid: this.tagsOn };
     for (const cell of cells) {
       const line = this.lineAt(cell.row);
       if (line === undefined) { tags.valid = false; continue; }
       let id = this.tagAt(line, cell.col);
       if (id === 0) {
         if ((line._data[cell.col * 3 + 2] & HAS_EXT) !== 0) {
-          tags.keys.push(cell.ch);
+          tags.keys.push(0);
           continue;
         }
         id = this.nextId;
@@ -338,20 +338,49 @@ export class Anchors {
       }
       tags.keys.push(id);
     }
+    if (previous !== undefined) {
+      if (tags.valid) {
+        for (const id of tags.keys) {
+          if (previous.owned.delete(id)) { tags.owned.add(id); }
+        }
+        this.uncover(previous);
+      } else {
+        this.uncover(tags);
+      }
+    }
     return tags;
   }
 
   covered(tags: CellTags, cells: Cell[]): boolean {
     return tags.valid && this.tagsOn && cells.length === tags.keys.length && cells.every((cell, i) => {
+      const old = tags.cells[i];
+      if (cell.ch !== old.ch || cell.width !== old.width) { return false; }
       const key = tags.keys[i];
-      if (typeof key === 'string') { return cell.ch === key; }
+      if (key === 0) { return true; }
       const line = this.lineAt(cell.row);
       return line !== undefined && this.tagAt(line, cell.col) === key;
     });
   }
 
-  uncover(tags: CellTags): void {
+  selectionRows(tags: CellTags): Map<number, number | undefined> {
     const map = this.scan();
+    const rows = new Map<number, number | undefined>();
+    for (let i = 0; i < tags.keys.length; i++) {
+      const points = map.get(tags.keys[i]);
+      if (points?.length !== 1) { continue; }
+      const before = tags.cells[i];
+      const [point] = points;
+      if (point.col !== before.col) { continue; }
+      const cell = this.term.buffer.active.getLine(point.row)?.getCell(point.col);
+      if (cell?.getChars() !== before.ch || cell.getWidth() !== before.width) { continue; }
+      rows.set(before.row, !rows.has(before.row) || rows.get(before.row) === point.row ? point.row : undefined);
+    }
+    return rows;
+  }
+
+  uncover(tags: CellTags, map?: TagMap): void {
+    if (tags.owned.size === 0) { return; }
+    map ??= this.scan();
     for (const id of tags.owned) {
       for (const point of map.get(id) ?? []) {
         const line = this.lineAt(point.row);
@@ -423,9 +452,10 @@ export class Anchors {
   }
 
   // Release all spans with one tag scan of the buffer.
-  dropAll(spans: Span[]): void {
-    if (spans.length === 0) { return; }
+  dropAll(spans: Span[], coverage: CellTags | null = null): void {
+    if (spans.length === 0 && (coverage === null || coverage.owned.size === 0)) { return; }
     const map = this.scan();
+    if (coverage !== null) { this.uncover(coverage, map); }
     for (const span of spans) { this.drop(span, map); }
   }
 

@@ -70,7 +70,7 @@ public partial class Pane
 	{
 		if (!_leaseActive || !_onScreen) { return; }
 		App.Dictation.Attach(DictationKey);
-		_ = App.Dictation.MicAsync(Draft.IsFieldFocused ? Draft.Caret : Draft.Text.Length);
+		_ = App.Dictation.MicAsync(Draft.Caret);
 	}
 
 	private void DictationAlert(DictationAlert alert)

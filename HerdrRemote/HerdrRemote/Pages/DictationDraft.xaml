@@ -2,7 +2,7 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui" xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml" x:Class="HerdrRemote.Pages.DictationDraft">
     <!-- Draft overlay below the notice slot: it never resizes the terminal and scrolls within short terminal cells.
          It shows state, input level, timer, language, provider, notices and Retry, then text and actions.
-         Text is read-only while listening and editable otherwise; labels are set in code. -->
+         One editor shows the text always: read-only while listening, editable otherwise; labels are set in code. -->
     <Border x:Name="Card" Style="{StaticResource Draft}">
         <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
             <Grid Grid.Row="0" Style="{StaticResource Draft.Status}" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
@@ -19,12 +19,14 @@
                 <Label x:Name="Lbl_Provider" Grid.Column="4" Style="{StaticResource Draft.Provider}"/>
             </Grid>
             <Border Grid.Row="1" Style="{StaticResource Draft.Box}">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="Live_Tapped"/>
-                </Border.GestureRecognizers>
                 <Grid>
                     <Editor x:Name="Field" AutomationId="DictationDraft" Style="{StaticResource Draft.Editor}" TextChanged="Field_TextChanged"/>
-                    <Label x:Name="Lbl_Live" Style="{StaticResource Draft.LiveText}" IsVisible="False"/>
+                    <!-- Over the whole box while it listens: a tap stops listening and opens the editor at the touched point. -->
+                    <ContentView x:Name="Cover" Margin="-10,-8" BackgroundColor="Transparent" IsVisible="False">
+                        <ContentView.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="Live_Tapped"/>
+                        </ContentView.GestureRecognizers>
+                    </ContentView>
                 </Grid>
             </Border>
             <Grid x:Name="StatusRow" Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">

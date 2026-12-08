@@ -56,6 +56,7 @@ internal sealed class DictationSession
 	private string? _viewKey;
 	// Retains failed cloud recordings and the draft locations where their retried results belong.
 	private readonly List<Retained> _retry = [];
+	private readonly Dictionary<string, int> _landed = [];
 
 	public DictationSession() => AudioRecorder.DeleteStale();
 
@@ -101,19 +102,16 @@ internal sealed class DictationSession
 	// The visible pane's draft, including the current run's text while listening.
 	public string Text => _viewKey is null ? "" : _run is { } run && run.Key == _viewKey && !run.Closed && _runState != RunState.Idle ? Compose(run) : _drafts.GetValueOrDefault(_viewKey, "");
 
-	// The live segment's range within Text; the view displays it in a lighter color.
-	public (int Start, int Length) LiveSpan
-	{
-		get
-		{
-			if (_run is not { } run || run.Key != _viewKey || run.Live.Length == 0 || _runState != RunState.Listening) { return (0, 0); }
-			string head = Glue(Glue(run.Before, run.Spoken), run.Live);
-			return (head.Length - run.Live.Length, run.Live.Length);
-		}
-	}
+	// Where the words go in Text while a run or a retry is open: after what was before the caret and what was said so far.
+	public int InsertAt => _run is { } run && run.Key == _viewKey && _runState != RunState.Idle ? Glue(Glue(run.Before, run.Spoken), run.Live).Length : Text.Length;
 
-	// Where the words being dictated go in Text: after what was before the caret and what was said so far.
-	public int InsertAt => _run is { } run && run.Key == _viewKey && _runState == RunState.Listening ? Glue(Glue(run.Before, run.Spoken), run.Live).Length : Text.Length;
+	// Where the cursor belongs when the view puts the visible draft back in its editor: the end of the words the last run or
+	// retry left there, once; otherwise the end of the draft. Only Store and a retry write the landing; any other change of that draft drops it.
+	public int TakeLanding()
+	{
+		if (_viewKey is not { } key || !_landed.Remove(key, out int at)) { return Text.Length; }
+		return Math.Min(at, Text.Length);
+	}
 
 	// Selects the visible machine and pane, or null when none is visible; restores that pane's open draft.
 	public void Attach(string? key)
@@ -309,6 +307,7 @@ internal sealed class DictationSession
 	private void Store(Run run)
 	{
 		SetDraft(run.Key, Compose(run));
+		_landed[run.Key] = Glue(Glue(run.Before, run.Spoken), run.Live).Length;
 	}
 
 	// Retries transcription of a retained cloud recording.
@@ -326,9 +325,13 @@ internal sealed class DictationSession
 			}
 			retry.At = Math.Clamp(caret.Value, 0, _drafts.GetValueOrDefault(retry.Key, "").Length);
 		}
-		Run takeover = new(retry.Run.Provider, recording, retry.Key, "", "") { Closed = true };
+		string held = _drafts.GetValueOrDefault(retry.Key, "");
+		int place = Math.Clamp(retry.At.Value, 0, held.Length);
+		// The takeover carries the place so the view marks it while the retry runs; its text stays the stored draft.
+		Run takeover = new(retry.Run.Provider, recording, retry.Key, held[..place], held[place..]) { Closed = true };
 		_runState = RunState.Transcribing;
 		_run = takeover;
+		_landed[retry.Key] = place;
 		Show("", false);
 		SttFailureKind? failure;
 		string text = "";
@@ -347,7 +350,9 @@ internal sealed class DictationSession
 			{
 				string draft = _drafts.GetValueOrDefault(retry.Key, "");
 				int at = retry.At.Value;
-				SetDraft(retry.Key, Glue(Glue(draft[..at], text.Trim()), draft[at..]));
+				string head = Glue(draft[..at], text.Trim());
+				SetDraft(retry.Key, Glue(head, draft[at..]));
+				_landed[retry.Key] = head.Length;
 				retry.Run.Heard = true;
 			}
 			Show(retry.Run.Heard ? "" : SttFailure.Message(SttFailureKind.NothingHeard), !retry.Run.Heard);
@@ -373,6 +378,8 @@ internal sealed class DictationSession
 	{
 		string before = _drafts.GetValueOrDefault(key, "");
 		if (before == text) { return false; }
+		// A landing is a place in the text it was taken from; Store and a retry set theirs after this write.
+		_landed.Remove(key);
 		int prefix = 0, suffix = 0;
 		while (prefix < before.Length && prefix < text.Length && before[prefix] == text[prefix]) { prefix++; }
 		while (suffix < before.Length && suffix < text.Length && before[^(suffix + 1)] == text[^(suffix + 1)]) { suffix++; }
@@ -403,6 +410,7 @@ internal sealed class DictationSession
 		_startGeneration++;
 		if (_run is { } run && run.Key == key) { _run = null; _runState = RunState.Idle; run.Closed = true; run.Done.TrySetResult(); run.Dictation.Cancel(); }
 		DropRecording(key);
+		_landed.Remove(key);
 		_drafts.Remove(key);
 		_open.Remove(key);
 		Show("", false);

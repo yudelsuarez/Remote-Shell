@@ -20,7 +20,7 @@ const ENDS = /[.!?…]["”')\]]*$/;
 
 // A candidate sentence not yet captured in the list.
 type Candidate = { text: string; first: Point; last: Point; left: number; right: number };
-type ListItem = { seq: number; text: string; key: string; left: number; right: number; cols: number };
+type ListItem = { text: string; key: string; left: number; right: number; cols: number };
 
 export interface ReadingDeps {
   term: Terminal;
@@ -33,6 +33,87 @@ export interface ReadingDeps {
   ledger: RowLedger;
   // Request an overlay frame after reading state changes.
   redraw(): void;
+}
+
+// Build one visible stream and locate a closed list by a unique anchor and its ordered neighbours.
+export function markLocator(cells: StreamCell[], items: { key: string }[]): (current: number) => Map<number, StreamCell[]> | null {
+  let stream = '';
+  const cellAt: number[] = [];
+  for (const [index, cell] of cells.entries()) {
+    stream += cell.ch;
+    // String searches use UTF-16 offsets; a wide or combined cell can cover several offsets.
+    for (let offset = 0; offset < cell.ch.length; offset++) { cellAt.push(index); }
+  }
+
+  const adjacent = (edge: number, key: string, side: number, partial: boolean): { start: number; end: number } | null => {
+    if (key === '') { return null; }
+    const after = side === 1;
+    const start = after ? stream.indexOf(key, edge) : edge >= key.length ? stream.lastIndexOf(key, edge - key.length) : -1;
+    const end = start + key.length;
+    if (start >= 0 && !GAP_LETTER.test(after ? stream.slice(edge, start) : stream.slice(end, edge))) { return { start, end }; }
+    if (!partial) { return null; }
+
+    for (let length = Math.min(key.length - 1, after ? stream.length - edge : edge); length > 0; length--) {
+      const start = after ? stream.length - length : 0;
+      const end = after ? stream.length : length;
+      if (GAP_LETTER.test(after ? stream.slice(edge, start) : stream.slice(end, edge))) { break; }
+      const visible = stream.slice(start, end);
+      if (after ? key.startsWith(visible) : key.endsWith(visible)) { return { start, end }; }
+    }
+    return null;
+  };
+
+  return (current) => {
+    const key = items[current]?.key ?? '';
+    let survivors: { anchor: number; start: number; end: number }[] = [];
+    for (let at = key === '' ? -1 : stream.indexOf(key); at >= 0; at = stream.indexOf(key, at + 1)) {
+      const end = at + key.length;
+      const firstIndex = cellAt[at];
+      const first = cells[firstIndex];
+      const prev = cells[firstIndex - 1];
+      if (prev !== undefined && prev.row === first.row && prev.col + prev.width === first.col && LETTER.test(prev.ch)) { continue; }
+      const lastIndex = cellAt[end - 1];
+      const last = cells[lastIndex];
+      const next = cells[lastIndex + 1];
+      if (next !== undefined && last.row === next.row && last.col + last.width === next.col && LETTER.test(next.ch)) { continue; }
+      survivors.push({ anchor: at, start: at, end });
+    }
+    const sides = [1, -1];
+    const stopped = new Set<number>();
+    for (let distance = 1; survivors.length > 1 && stopped.size < sides.length; distance++) {
+      for (const side of sides) {
+        if (survivors.length === 1) { break; }
+        if (stopped.has(side)) { continue; }
+        const neighbor = items[current + side * distance];
+        const narrowed: typeof survivors = [];
+        if (neighbor !== undefined) {
+          for (const occurrence of survivors) {
+            const match = adjacent(side === 1 ? occurrence.end : occurrence.start, neighbor.key, side, false);
+            if (match === null) { continue; }
+            narrowed.push({ anchor: occurrence.anchor, start: side === 1 ? occurrence.start : match.start, end: side === 1 ? match.end : occurrence.end });
+          }
+        }
+        if (narrowed.length === 0) { stopped.add(side); } else { survivors = narrowed; }
+      }
+    }
+    if (survivors.length !== 1) { return null; }
+
+    const anchor = survivors[0].anchor;
+    const end = anchor + key.length;
+    const markedCells = (start: number, end: number): StreamCell[] => cells.slice(cellAt[start], cellAt[end - 1] + 1);
+    const located = new Map([[current, markedCells(anchor, end)]]);
+    for (const side of sides) {
+      let edge = side === 1 ? end : anchor;
+      for (let i = current + side; i >= 0 && i < items.length; i += side) {
+        const neighbor = items[i];
+        const match = adjacent(edge, neighbor.key, side, true);
+        if (match === null) { break; }
+        located.set(i, markedCells(match.start, match.end));
+        edge = side === 1 ? match.end : match.start;
+      }
+    }
+    return located;
+  };
 }
 
 export class Reader {
@@ -58,72 +139,14 @@ export class Reader {
   locate(): void {
     if (!this.started || this.detached) { return; }
     const item = this.items[this.current];
-    const key = item?.key ?? '';
-
     const { term, anchors } = this.deps;
     const buffer = term.buffer.active;
     const top = buffer.type === 'alternate' ? 0 : buffer.viewportY;
     const bottom = top + term.rows - 1;
     const visible = anchors.cells(top, bottom);
     const cells = item !== undefined && term.cols === item.cols && (item.left !== 0 || item.right !== term.cols) ? visible.filter((cell) => cell.col >= item.left && cell.col < item.right) : visible;
-    let stream = '';
-    const cellAt: number[] = [];
-    for (const [index, cell] of cells.entries()) {
-      stream += cell.ch;
-      // String searches use UTF-16 offsets; a wide or combined cell can cover several offsets.
-      for (let offset = 0; offset < cell.ch.length; offset++) { cellAt.push(index); }
-    }
-
-    const adjacent = (edge: number, key: string, side: number, partial: boolean): { start: number; end: number } | null => {
-      if (key === '') { return null; }
-      const after = side === 1;
-      const start = after ? stream.indexOf(key, edge) : edge >= key.length ? stream.lastIndexOf(key, edge - key.length) : -1;
-      const end = start + key.length;
-      if (start >= 0 && !GAP_LETTER.test(after ? stream.slice(edge, start) : stream.slice(end, edge))) { return { start, end }; }
-      if (!partial) { return null; }
-
-      for (let length = Math.min(key.length - 1, after ? stream.length - edge : edge); length > 0; length--) {
-        const start = after ? stream.length - length : 0;
-        const end = after ? stream.length : length;
-        if (GAP_LETTER.test(after ? stream.slice(edge, start) : stream.slice(end, edge))) { break; }
-        const visible = stream.slice(start, end);
-        if (after ? key.startsWith(visible) : key.endsWith(visible)) { return { start, end }; }
-      }
-      return null;
-    };
-
-    let survivors: { anchor: number; start: number; end: number }[] = [];
-    for (let at = key === '' ? -1 : stream.indexOf(key); at >= 0; at = stream.indexOf(key, at + 1)) {
-      const end = at + key.length;
-      const firstIndex = cellAt[at];
-      const first = cells[firstIndex];
-      const prev = cells[firstIndex - 1];
-      if (prev !== undefined && prev.row === first.row && prev.col + prev.width === first.col && LETTER.test(prev.ch)) { continue; }
-      const lastIndex = cellAt[end - 1];
-      const last = cells[lastIndex];
-      const next = cells[lastIndex + 1];
-      if (next !== undefined && last.row === next.row && last.col + last.width === next.col && LETTER.test(next.ch)) { continue; }
-      survivors.push({ anchor: at, start: at, end });
-    }
-    const sides = [1, -1];
-    const stopped = new Set<number>();
-    for (let distance = 1; survivors.length > 1 && stopped.size < sides.length; distance++) {
-      for (const side of sides) {
-        if (survivors.length === 1) { break; }
-        if (stopped.has(side)) { continue; }
-        const neighbor = this.items[this.current + side * distance];
-        const narrowed: typeof survivors = [];
-        if (neighbor !== undefined) {
-          for (const occurrence of survivors) {
-            const match = adjacent(side === 1 ? occurrence.end : occurrence.start, neighbor.key, side, false);
-            if (match === null) { continue; }
-            narrowed.push({ anchor: occurrence.anchor, start: side === 1 ? occurrence.start : match.start, end: side === 1 ? match.end : occurrence.end });
-          }
-        }
-        if (narrowed.length === 0) { stopped.add(side); } else { survivors = narrowed; }
-      }
-    }
-    if (item === undefined || survivors.length !== 1) {
+    const located = markLocator(cells, this.items)(this.current);
+    if (located === null) {
       if (this.marks.size === 0) { return; }
       const chars: string[][] = [];
       for (const { ch, row, col } of visible) { (chars[row - top] ??= [])[col] = ch; }
@@ -133,20 +156,6 @@ export class Reader {
       return;
     }
 
-    const anchor = survivors[0].anchor;
-    const end = anchor + key.length;
-    const markedCells = (start: number, end: number): StreamCell[] => cells.slice(cellAt[start], cellAt[end - 1] + 1);
-    const located = new Map([[item.seq, markedCells(anchor, end)]]);
-    for (const side of sides) {
-      let edge = side === 1 ? end : anchor;
-      for (let i = this.current + side; i >= 0 && i < this.items.length; i += side) {
-        const neighbor = this.items[i];
-        const match = adjacent(edge, neighbor.key, side, true);
-        if (match === null) { break; }
-        located.set(neighbor.seq, markedCells(match.start, match.end));
-        edge = side === 1 ? match.end : match.start;
-      }
-    }
     this.marks = located;
   }
 
@@ -199,7 +208,7 @@ export class Reader {
     for (const { text, first, last, left, right } of list) {
       const cells = this.deps.anchors.cells(first.row, last.row, left, right);
       const key = cells.filter((cell) => (cell.row > first.row || cell.col >= first.col) && (cell.row < last.row || cell.col <= last.col)).map((cell) => cell.ch).join('');
-      this.items.push({ seq: this.items.length, text, key, left, right, cols });
+      this.items.push({ text, key, left, right, cols });
     }
     this.locate();
     this.deps.post({ type: 'readstart', texts: this.items.map((item) => item.text) });

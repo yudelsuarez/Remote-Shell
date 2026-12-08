@@ -6,29 +6,68 @@ namespace HerdrRemote.Pages;
 // Render DictationSession and raise user actions: send, discard, or editor focus.
 public partial class DictationDraft : ContentView
 {
-	private const int LiveTail = 280;
-	// Characters kept after the caret mark when dictation resumes inside the text.
-	private const int LiveAfter = 60;
+	// Marks, in the read-only text, the point where the dictated words go.
+	private const string Mark = "\u258F";
 	private bool _setting;
+	// The editor shows the session's text with the mark, read-only, while it listens or transcribes.
+	private bool _live;
+	// The point where the words go, as last shown: it places the mark and tells which side of it a tap fell on.
+	private int _liveAt;
+	// A tap on the text while live: the touched offset, counted from the start when before the mark, from the end otherwise.
+	private (int Offset, bool FromEnd)? _tapped;
 	private bool _focusWhenEditing;
 	private DictationState _state = DictationState.Closed;
 	private readonly Thickness _cardPadding;
+#if IOS
+	// The observation of the platform editor's size, replaced with its handler.
+	private IDisposable? _sized;
+#endif
 
 	public DictationDraft()
 	{
 		InitializeComponent();
 		_cardPadding = Card.Padding;
 		ApplyLanguage();
-#if ANDROID
-		// No full-screen landscape editor (it would cover the terminal), as the Find field.
+		// The platform view can get its size after the text was put in it (the draft shown again on returning to the pane, the
+		// box growing): the point is brought into view when that size arrives. With focus the platform does it itself.
 		Field.HandlerChanged += (_, _) =>
 		{
+#if IOS
+			_sized?.Dispose();
+			_sized = null;
+			if (Field.Handler?.PlatformView is UIKit.UITextView view)
+			{
+				CoreGraphics.CGSize size = view.Bounds.Size;
+				// A scroll changes the bounds' origin only; that is not a new size.
+				_sized = view.AddObserver("bounds", Foundation.NSKeyValueObservingOptions.New, _ =>
+				{
+					if (view.Bounds.Size == size) { return; }
+					size = view.Bounds.Size;
+					if (!Field.IsFocused) { Reveal(Caret); }
+				});
+			}
+#elif ANDROID
 			if (Field.Handler?.PlatformView is Android.Widget.EditText edit)
 			{
+				// No full-screen landscape editor (it would cover the terminal), as the Find field.
 				edit.ViewAttachedToWindow += (_, _) => edit.ImeOptions |= (Android.Views.InputMethods.ImeAction)Android.Views.InputMethods.ImeFlags.NoExtractUi;
+				// A drag on text that can scroll moves the text, not the overlay that holds the draft.
+				edit.Touch += (_, e) =>
+				{
+					if (e.Event?.ActionMasked == Android.Views.MotionEventActions.Down)
+					{
+						edit.Parent?.RequestDisallowInterceptTouchEvent(edit.CanScrollVertically(1) || edit.CanScrollVertically(-1));
+					}
+					e.Handled = false;
+				};
+				edit.LayoutChange += (_, e) =>
+				{
+					bool resized = e.Right - e.Left != e.OldRight - e.OldLeft || e.Bottom - e.Top != e.OldBottom - e.OldTop;
+					if (resized && !Field.IsFocused) { Reveal(Caret); }
+				};
 			}
-		};
 #endif
+		};
 	}
 
 	internal void FitActions(double viewportWidth, double viewportHeight)
@@ -55,11 +94,10 @@ public partial class DictationDraft : ContentView
 	// A tap on the text while it listens: stop listening, then the editor takes focus.
 	public event Action? LiveTapped;
 
-	public string Text => Field.Text ?? "";
-
 	public bool IsFieldFocused => Field.IsFocused;
 
-	public int Caret => Math.Clamp(Field.CursorPosition, 0, Text.Length);
+	// Where the next dictated words go: the editor's cursor, kept while the editor has no focus.
+	public int Caret => _live ? _liveAt : Math.Clamp(Field.CursorPosition, 0, (Field.Text ?? "").Length);
 
 	public void ApplyLanguage()
 	{
@@ -78,7 +116,12 @@ public partial class DictationDraft : ContentView
 		DictationState state = session.State;
 		_state = state;
 		IsVisible = state != DictationState.Closed;
-		if (state == DictationState.Closed) { _focusWhenEditing = false; return; }
+		if (state == DictationState.Closed)
+		{
+			_focusWhenEditing = false;
+			if (_live) { EndLive("", 0); }
+			return;
+		}
 		bool listening = state == DictationState.Listening;
 		bool transcribing = state == DictationState.Transcribing;
 		Lbl_State.Text = listening ? i18n.Translate("Listening…") : transcribing ? i18n.Translate("Transcribing…") : i18n.Translate("Editing — tap the mic to keep dictating");
@@ -97,15 +140,9 @@ public partial class DictationDraft : ContentView
 		Lbl_Status.SetAppThemeColor(Label.TextColorProperty, App.Res<Color>(session.StatusIsError ? "Need" : "Ink2"), App.Res<Color>(session.StatusIsError ? "NeedDark" : "Ink2Dark"));
 		Btn_Retry.IsVisible = session.CanRetry;
 		string text = session.Text;
-		Lbl_Live.IsVisible = listening || transcribing;
-		Field.IsVisible = !Lbl_Live.IsVisible;
-		if (listening) { ShowLive(text, session.LiveSpan, session.InsertAt); }
-		else if (!transcribing && Field.Text != text)
-		{
-			_setting = true;
-			Field.Text = text;
-			_setting = false;
-		}
+		if (listening || transcribing) { ShowLive(text, session.InsertAt); }
+		else if (_live) { EndLive(text, session.TakeLanding()); }
+		else if (Field.Text != text) { SetField(text, session.TakeLanding()); }
 		bool any = text.Trim().Length > 0;
 		Btn_Send.IsEnabled = Btn_SendEnter.IsEnabled = any && !transcribing;
 		if (_focusWhenEditing && state == DictationState.Editing) { FocusWhenEditing(); }
@@ -121,29 +158,93 @@ public partial class DictationDraft : ContentView
 		}
 	}
 
-	// Show at most LiveTail characters around the point where the words go (at): committed text in the normal ink, live text
-	// lighter, then a caret mark at that point, then the text that was after the caret when dictation resumed.
-	private void ShowLive(string text, (int Start, int Length) live, int at)
+	// The same editor while it listens or transcribes: the whole text, read-only, with the mark where the words go, scrolled
+	// so that point stays in view.
+	private void ShowLive(string text, int at)
 	{
 		at = Math.Clamp(at, 0, text.Length);
-		int from = Math.Clamp(at - (LiveTail - LiveAfter), 0, Math.Max(0, text.Length - LiveTail));
-		int to = Math.Min(text.Length, from + LiveTail);
-		int split = Math.Clamp(live.Length == 0 ? at : live.Start, from, at);
-		FormattedString formatted = new();
-		if (from > 0) { formatted.Spans.Add(new Span { Text = "…" }); }
-		if (split > from) { formatted.Spans.Add(new Span { Text = text[from..split] }); }
-		if (split < at)
+		if (!_live)
 		{
-			Span light = new() { Text = text[split..at] };
-			light.SetAppThemeColor(Span.TextColorProperty, App.Res<Color>("Ink3"), App.Res<Color>("Ink3Dark"));
-			formatted.Spans.Add(light);
+			_live = true;
+			_tapped = null;
+			if (Field.IsFocused)
+			{
+				_ = Field.HideSoftInputAsync(CancellationToken.None);
+				Field.Unfocus();
+			}
+			Field.IsReadOnly = true;
+			Cover.IsVisible = true;
 		}
-		Span caret = new() { Text = "\u258F" };
-		caret.SetAppThemeColor(Span.TextColorProperty, App.Res<Color>("Acc"), App.Res<Color>("AccDark"));
-		formatted.Spans.Add(caret);
-		if (to > at) { formatted.Spans.Add(new Span { Text = text[at..to] }); }
-		if (to < text.Length) { formatted.Spans.Add(new Span { Text = "…" }); }
-		Lbl_Live.FormattedText = formatted;
+		_liveAt = at;
+		string shown = text.Insert(at, Mark);
+		if (Field.Text == shown) { return; }
+		SetField(shown, at);
+	}
+
+	// Editing returns: the text without the mark, the cursor at the touched point or where the session left the words.
+	private void EndLive(string text, int landed)
+	{
+		_live = false;
+		Field.IsReadOnly = false;
+		Cover.IsVisible = false;
+		int caret = _tapped is not { } tap ? landed : tap.FromEnd ? text.Length - tap.Offset : tap.Offset;
+		_tapped = null;
+		SetField(text, Math.Clamp(caret, 0, text.Length));
+	}
+
+	// Every text the view puts in the editor comes with its cursor, shown in view.
+	private void SetField(string text, int caret)
+	{
+		_setting = true;
+		Field.Text = text;
+		_setting = false;
+		Field.CursorPosition = caret;
+		Field.SelectionLength = 0;
+		Reveal(caret);
+	}
+
+	// Scroll the editor's own text so the character at this offset is visible.
+	private void Reveal(int offset)
+	{
+#if IOS
+		if (Field.Handler?.PlatformView is UIKit.UITextView view)
+		{
+			// The point is the native selection too, as on Android, so the caret never depends on a property change.
+			Foundation.NSRange point = new(Math.Min(offset, (int)view.TextStorage.Length), 0);
+			UIKit.UIView.PerformWithoutAnimation(() =>
+			{
+				view.SelectedRange = point;
+				view.LayoutIfNeeded();
+				view.ScrollRangeToVisible(point);
+			});
+		}
+#elif ANDROID
+		// Android brings the selection into view when it draws a changed text, so the point is set as the native selection too.
+		if (Field.Handler?.PlatformView is Android.Widget.EditText edit)
+		{
+			int point = Math.Min(offset, edit.Length());
+			edit.SetSelection(point);
+			edit.BringPointIntoView(point);
+		}
+#endif
+	}
+
+	// The text offset under a point of the editor, or null when the platform cannot tell.
+	private int? OffsetAt(Point point)
+	{
+#if IOS
+		if (Field.Handler?.PlatformView is UIKit.UITextView view && view.GetClosestPositionToPoint(new CoreGraphics.CGPoint(point.X, point.Y)) is { } position)
+		{
+			return (int)view.GetOffsetFromPosition(view.BeginningOfDocument, position);
+		}
+#elif ANDROID
+		if (Field.Handler?.PlatformView is Android.Widget.EditText edit)
+		{
+			float density = edit.Resources?.DisplayMetrics?.Density ?? 1;
+			return edit.GetOffsetForPosition((float)point.X * density, (float)point.Y * density);
+		}
+#endif
+		return null;
 	}
 
 	public void FocusWhenEditing()
@@ -151,7 +252,6 @@ public partial class DictationDraft : ContentView
 		_focusWhenEditing = _state != DictationState.Editing;
 		if (_focusWhenEditing) { return; }
 		Field.Focus();
-		Field.CursorPosition = Text.Length;
 	}
 
 	private void Field_TextChanged(object? sender, TextChangedEventArgs e)
@@ -164,7 +264,15 @@ public partial class DictationDraft : ContentView
 
 	private void Live_Tapped(object? sender, TappedEventArgs e)
 	{
-		if (Lbl_Live.IsVisible) { LiveTapped?.Invoke(); }
+		if (!_live) { return; }
+		if (e.GetPosition(Field) is { } point && OffsetAt(point) is { } shown)
+		{
+			// The mark is not part of the draft: offsets after it move back by its length.
+			int length = Math.Max(0, (Field.Text ?? "").Length - Mark.Length);
+			int offset = Math.Clamp(shown > _liveAt ? shown - Mark.Length : shown, 0, length);
+			_tapped = offset < _liveAt ? (offset, false) : (length - offset, true);
+		}
+		LiveTapped?.Invoke();
 	}
 	private void Send_Clicked(object? sender, EventArgs e) => SendTapped?.Invoke(false);
 	private void SendEnter_Clicked(object? sender, EventArgs e) => SendTapped?.Invoke(true);
