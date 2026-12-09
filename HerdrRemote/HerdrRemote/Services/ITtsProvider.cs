@@ -246,17 +246,18 @@ public static partial class TtsProviders
 	public static async Task<Dictionary<string, bool?>> SavedKeysAsync()
 	{
 		Dictionary<string, bool?> states = [];
-		foreach (ITtsProvider provider in All.Where(p => p.NeedsKey)) { states[provider.Id] = await KeySavedAsync(provider); }
+		foreach (ITtsProvider provider in All.Where(p => p.NeedsKey)) { states[provider.Id] = await KeySavedAsync(provider.Id); }
 		return states;
 	}
 
 	// Whether the provider's API key is saved; null when the secure store cannot answer.
-	private static async Task<bool?> KeySavedAsync(ITtsProvider provider)
+	// Only tested for emptiness: the value is not shown, kept or logged.
+	internal static async Task<bool?> KeySavedAsync(string id)
 	{
-		try { return !string.IsNullOrEmpty(await App.GetApiKeyAsync(provider.Id)); }
+		try { return !string.IsNullOrEmpty(await App.GetApiKeyAsync(id)); }
 		catch (Exception ex)
 		{
-			Debug.WriteLine($"[Voices] key state {provider.Id}: {ex.GetType().Name}");
+			Debug.WriteLine($"[Voices] key state {id}: {ex.GetType().Name}");
 			return null;
 		}
 	}
@@ -267,7 +268,7 @@ public static partial class TtsProviders
 	{
 		if (!provider.NeedsKey) { return TtsAccess.NotNeeded; }
 		if (provider == SelfHosted) { return SelfHostedTts.CheckBaseUrl(SelfHostedTts.BaseUrl) is null ? TtsAccess.Ready : TtsAccess.Missing; }
-		return await KeySavedAsync(provider) switch { true => TtsAccess.Ready, false => TtsAccess.Missing, null => TtsAccess.Unknown };
+		return await KeySavedAsync(provider.Id) switch { true => TtsAccess.Ready, false => TtsAccess.Missing, null => TtsAccess.Unknown };
 	}
 
 	public static string KeySummary(IReadOnlyDictionary<string, bool?> states)

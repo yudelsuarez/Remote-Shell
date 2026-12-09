@@ -161,44 +161,44 @@ internal sealed class TtsClient
 		return ListAsync(request, TtsJsonContext.Default.ListAzureVoice, ct);
 	}
 
-	// Uploads one recorded WAV (AudioRecorder: 16 kHz, mono, 16-bit) through the shared send path with the speech timeout.
+	private static string ShortLanguage(string language) => language.Length >= 2 ? language[..2].ToLowerInvariant() : "en";
+
+	// Uploads one recording (AudioRecorder: Opus in Ogg, 16 kHz mono) through the shared send path with the speech timeout.
 	// Returns transcription text or an allowlisted error code. Uses OpenAI audio/transcriptions, ElevenLabs speech-to-text convert,
 	// Azure fast transcription and Inworld stt/v1/transcribe endpoints.
 	public async Task<ApiReply<string>> TranscribeAsync(string provider, string key, string model, string language, string azureRegion,
 		string path, IReadOnlyList<string> terms, CancellationToken ct)
 	{
-		string shortLanguage = language.Length >= 2 ? language[..2].ToLowerInvariant() : "en";
+		string shortLanguage = ShortLanguage(language);
 		FileStream audio;
 		try { audio = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
 		catch (IOException) { return new(0, null, null); }
 		long size = audio.Length;
 		StreamContent file = new(audio);
-		file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+		file.Headers.ContentType = new MediaTypeHeaderValue("audio/ogg");
 		HttpRequestMessage request;
 		switch (provider)
 		{
 			case "openai":
-				MultipartFormDataContent openAi = new() { { file, "file", "dictation.wav" }, { new StringContent(model), "model" }, { new StringContent(shortLanguage), "language" } };
-				if (terms.Count > 0) { openAi.Add(new StringContent(string.Join(", ", terms)), "prompt"); }
-				request = new(HttpMethod.Post, "https://api.openai.com/v1/audio/transcriptions") { Content = openAi };
+				request = new(HttpMethod.Post, "https://api.openai.com/v1/audio/transcriptions") { Content = OpenAiForm(file, model, shortLanguage, string.Join(", ", terms)) };
 				request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {key}");
 				break;
 			case "elevenlabs":
-				MultipartFormDataContent eleven = new() { { file, "file", "dictation.wav" }, { new StringContent(model.Length > 0 ? model : "scribe_v2"), "model_id" }, { new StringContent(shortLanguage), "language_code" } };
+				MultipartFormDataContent eleven = new() { { file, "file", "dictation.ogg" }, { new StringContent(model.Length > 0 ? model : "scribe_v2"), "model_id" }, { new StringContent(shortLanguage), "language_code" } };
 				request = new(HttpMethod.Post, "https://api.elevenlabs.io/v1/speech-to-text") { Content = eleven };
 				request.Headers.TryAddWithoutValidation("xi-api-key", key);
 				break;
 			case "azure":
 				StringContent definition = new($"{{\"locales\":[\"{language}\"]}}", Encoding.UTF8, "application/json");
-				MultipartFormDataContent azure = new() { { file, "audio", "dictation.wav" }, { definition, "definition" } };
+				MultipartFormDataContent azure = new() { { file, "audio", "dictation.ogg" }, { definition, "definition" } };
 				request = new(HttpMethod.Post, $"https://{azureRegion}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15") { Content = azure };
 				request.Headers.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", key);
 				break;
 			case "inworld":
-				// The 16 MiB request limit includes both configuration and audio.
+				// The 16 MiB request limit includes both configuration and audio; a ten-minute recording is about 1.8 MB.
 				if (size > 16 * 1024 * 1024 - 4096) { file.Dispose(); return new(413, null, "unsupported_input"); }
 				StringContent config = new($"{{\"modelId\":\"inworld/inworld-stt-1\",\"audioEncoding\":\"AUTO_DETECT\",\"language\":\"{shortLanguage}\"}}", Encoding.UTF8, "application/json");
-				MultipartFormDataContent inworld = new() { { config, "transcribeConfig" }, { file, "file", "dictation.wav" } };
+				MultipartFormDataContent inworld = new() { { config, "transcribeConfig" }, { file, "file", "dictation.ogg" } };
 				request = new(HttpMethod.Post, "https://api.inworld.ai/stt/v1/transcribe") { Content = inworld };
 				request.Headers.TryAddWithoutValidation("Authorization", $"Basic {key}");
 				break;
@@ -208,27 +208,56 @@ internal sealed class TtsClient
 		}
 		using (request)
 		{
-			ApiReply<byte[]> reply = await SendAsync(request, SpeechTimeout, ct).ConfigureAwait(false);
-			if (reply.Status is < 200 or > 299) { return new(reply.Status, null, reply.Error); }
-			try
-			{
-				using JsonDocument doc = JsonDocument.Parse(reply.Value!);
-				JsonElement root = doc.RootElement;
-				string? text = provider switch
-				{
-					"azure" => root.TryGetProperty("combinedPhrases", out JsonElement phrases) && phrases.ValueKind == JsonValueKind.Array
-						? string.Join(' ', phrases.EnumerateArray().Select(p => Text(p, "text")).Where(t => t is not null)) : null,
-					"inworld" => root.TryGetProperty("transcription", out JsonElement transcription) ? Text(transcription, "transcript") : null,
-					_ => Text(root, "text"),
-				};
-				return new(reply.Status, text ?? "", null);
-			}
-			catch (JsonException)
-			{
-				Debug.WriteLine("[Tts] transcription reply invalid");
-				return new(reply.Status, null, "catalog_schema");
-			}
+			return TranscriptionText(provider, await SendAsync(request, SpeechTimeout, ct).ConfigureAwait(false));
 		}
+	}
+
+	// The form OpenAI's audio/transcriptions takes; the model and the prompt are sent only when set.
+	private static MultipartFormDataContent OpenAiForm(StreamContent file, string model, string shortLanguage, string prompt)
+	{
+		MultipartFormDataContent form = new() { { file, "file", "dictation.ogg" }, { new StringContent(shortLanguage), "language" } };
+		if (model.Length > 0) { form.Add(new StringContent(model), "model"); }
+		if (prompt.Length > 0) { form.Add(new StringContent(prompt), "prompt"); }
+		return form;
+	}
+
+	// Reads each provider's transcription reply; a reply with no speech is an empty text.
+	private static ApiReply<string> TranscriptionText(string provider, ApiReply<byte[]> reply)
+	{
+		if (reply.Status is < 200 or > 299) { return new(reply.Status, null, reply.Error); }
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(reply.Value!);
+			JsonElement root = doc.RootElement;
+			string? text = provider switch
+			{
+				"azure" => root.TryGetProperty("combinedPhrases", out JsonElement phrases) && phrases.ValueKind == JsonValueKind.Array ? string.Join(' ', phrases.EnumerateArray().Select(p => Text(p, "text")).Where(t => t is not null)) : null,
+				"inworld" => root.TryGetProperty("transcription", out JsonElement transcription) ? Text(transcription, "transcript") : null,
+				_ => Text(root, "text"),
+			};
+			return new(reply.Status, text ?? "", null);
+		}
+		catch (JsonException)
+		{
+			Debug.WriteLine("[Tts] transcription reply invalid");
+			return new(reply.Status, null, "catalog_schema");
+		}
+	}
+
+	// Your server (OpenAI-compatible): the whole recording goes to /audio/transcriptions and one piece of at most
+	// SelfHostedStt.RouteLimit goes to /audio/transcriptions/provisional, where the server answers with a faster model.
+	// The key is sent only when saved.
+	public async Task<ApiReply<string>> SelfHostedTranscribeAsync(string baseUrl, string? key, string model, string language, bool provisional, Stream audio, string prompt, TimeSpan timeout, CancellationToken ct)
+	{
+		StreamContent file = new(audio);
+		file.Headers.ContentType = new MediaTypeHeaderValue("audio/ogg");
+		string shortLanguage = ShortLanguage(language);
+		using HttpRequestMessage request = new(HttpMethod.Post, ServerRoot(baseUrl) + "/audio/transcriptions" + (provisional ? "/provisional" : ""))
+		{
+			Content = OpenAiForm(file, model, shortLanguage, prompt),
+		};
+		if (!string.IsNullOrEmpty(key)) { request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {key}"); }
+		return TranscriptionText("selfhosted", await SendAsync(request, timeout, ct).ConfigureAwait(false));
 	}
 
 	private static HttpRequestMessage Json<T>(HttpMethod method, string url, T body, JsonTypeInfo<T> info)

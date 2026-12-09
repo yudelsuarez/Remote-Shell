@@ -36,6 +36,7 @@ The app does not open any port on your phone and does not listen for incoming co
 | Images and other files you attach, including marked-up images | Herdr copies them to the selected terminal's machine so the agent can read them. Herdr keeps them until that terminal's record is removed. |
 | Dictation with the **device** option (the default) | Processed on the phone. On iPhone the app requires on-device recognition; on Android it uses the on-device recognizer. No audio leaves the phone. |
 | Dictation with a **cloud** option (OpenAI, ElevenLabs, Azure, Inworld) | When you stop dictating, the recording is uploaded to that provider with your API key. If the upload fails, the recording stays on the phone until you retry or discard it. |
+| Dictation with **your own server** | While you speak, each phrase is sent to the address you entered, with your API key if you saved one, so its text shows as you talk; the phrase being spoken is sent again as it grows. The whole recording is sent only when a phrase got no answer or the speech was too quiet to cut into phrases; if that fails, it stays on the phone until you retry or discard it. The word list (the app's built-in terms and your own words) is sent with each request, and each phrase also carries the last words this dictation already wrote. |
 | Reading aloud with the **device** voice | Spoken by the phone's own voices. Nothing is sent. |
 | Reading aloud with a **cloud** voice (OpenAI, ElevenLabs, Azure, Fish Audio, Inworld) | The text being read is sent to that provider, with your API key. |
 | Reading aloud with **your own server** | The text is sent only to the address you entered. |
@@ -58,6 +59,7 @@ keeps its connection for up to 15 minutes in the background, and iOS may end it 
 | Microphone, speech recognition | Only while you dictate. |
 | Camera | Only when you choose to take a photo to send to an agent. |
 | Add to photos (iPhone) | Only when you tap "Save to photos" on an image. |
+| Storage (Android 9 only) | Only when you tap "Save to photos" on an image. |
 | Notifications | To tell you when an agent finishes or needs you. |
 | Background audio | So a reading continues while the screen is off or another app is in front. |
 | Battery exemption (Android) | So the connection, and with it agent notices, is not cut while the app is in the background. |

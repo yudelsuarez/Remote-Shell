@@ -32,15 +32,16 @@ read or listen to the answer, dictate the next prompt, and send it back.
   while the app is open or recently in the background.
 - **Your panes as you left them.** A map of each tab's layout. Tap a pane to open it, swipe to the next one, start a new
   terminal or a new agent in any space. Rearrange from the phone: move a pane to another tab or space, beside another pane,
-  or out of its space.
+  or out of its space, rename it or close it.
 - **A real terminal.** Full-color terminal with a key bar (Esc, Tab, Ctrl, arrows), a floating D-pad with programmable corners,
   your own shortcuts, and hardware keyboard support.
 - **Images inside the terminal.** When an agent shows an image, it appears inline. Tap it to open it full screen, zoom in, draw
   on it to mark what you mean, and send it back to that agent.
 - **Dictation you can see.** Talk instead of typing: the text appears live in a draft you can edit before sending. Dictation
-  runs on the phone by default.
-- **It reads to you.** "Read from here" reads an agent's reply aloud, marking what is still to come and the sentence being
-  spoken. Choose the phone's own voices or a cloud voice (OpenAI, ElevenLabs, Azure, Fish Audio, Inworld) or your own server.
+  runs on the phone by default; a cloud service or your own server can do it instead.
+- **It reads to you.** "Read from here" reads an agent's reply aloud, lightly marking each of its sentences on
+  screen, with the one being spoken standing out. Choose the phone's own voices or a cloud voice (OpenAI, ElevenLabs, Azure,
+  Fish Audio, Inworld) or your own server.
 - **Search every pane at once.** Find that error message across all your agents and jump straight to it.
 - **Made for both platforms.** The same app, the same behavior, on iPhone and Android, in English and Spanish, light and dark.
 

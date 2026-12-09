@@ -453,9 +453,6 @@ internal sealed class HerdrSession
 		}
 	}
 
-	// POSIX single-quote escaping for every value put into a remote command line: close the quote, an escaped quote, reopen.
-	internal static string Quote(string value) => SshRemoteCommands.Quote(value);
-
 	// SSH.NET calls this synchronously on its own thread. Reject unknown or changed keys; the page requests trust and reconnects.
 	private void OnHostKeyReceived(object? sender, HostKeyEventArgs e)
 	{

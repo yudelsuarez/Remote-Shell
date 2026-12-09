@@ -10,7 +10,7 @@ página lo explica en palabras simples. También es la política de privacidad d
 - Tu teléfono se conecta **directo** a tu máquina por SSH. No hay ningún servidor de Remote Shell, ni cuentas, ni registro.
 - La app **no tiene analítica, rastreo, publicidad ni reportes de errores** enviados a ningún lado.
 - Lo que hay en tus terminales queda entre tu teléfono y tu máquina. La única excepción es un servicio de voz o de dictado en la
-  nube que **tú** decidas activar, con **tu propia** clave.
+  nube que **tú** decidas activar, con **tu propia** API key.
 
 ## Cómo funciona la conexión
 
@@ -37,11 +37,12 @@ La app no abre ningún puerto en tu teléfono ni espera conexiones entrantes.
 | Lo que muestran las terminales, el estado de los agentes, lo que escribes y tus comandos | Solo entre tu teléfono y tu máquina, cifrado por SSH. |
 | Imágenes y otros archivos que adjuntas, incluidas las imágenes que marcas | Herdr los copia a la máquina del panel seleccionado para que el agente pueda leerlos. Herdr los conserva hasta que se elimina el registro de esa terminal. |
 | Dictado con la opción **del dispositivo** (la predeterminada) | Se procesa en el teléfono. En iPhone la app exige reconocimiento en el dispositivo; en Android usa el reconocedor del propio teléfono. Ningún audio sale del teléfono. |
-| Dictado con una opción **en la nube** (OpenAI, ElevenLabs, Azure, Inworld) | Cuando terminas de dictar, la grabación se sube a ese proveedor con tu clave. Si la subida falla, la grabación se queda en el teléfono hasta que la reintentes o la descartes. |
+| Dictado con una opción **en la nube** (OpenAI, ElevenLabs, Azure, Inworld) | Cuando terminas de dictar, la grabación se sube a ese proveedor con tu API key. Si la subida falla, la grabación se queda en el teléfono hasta que la reintentes o la descartes. |
+| Dictado con **tu propio servidor** | Mientras hablas, cada frase se envía a la dirección que escribiste, con tu API key si guardaste una, para que su texto aparezca mientras hablas; la frase que estás diciendo se vuelve a enviar a medida que crece. La grabación completa se envía solo cuando una frase quedó sin respuesta o la voz fue tan baja que no se pudo cortar en frases; si eso falla, se queda en el teléfono hasta que la reintentes o la descartes. La lista de palabras (los términos que trae la app y tus palabras propias) se envía con cada petición, y cada frase lleva además las últimas palabras que ese dictado ya escribió. |
 | Lectura en voz alta con la voz **del dispositivo** | La dicen las voces del propio teléfono. No se envía nada. |
-| Lectura en voz alta con una voz **en la nube** (OpenAI, ElevenLabs, Azure, Fish Audio, Inworld) | El texto que se lee se envía a ese proveedor, con tu clave. |
+| Lectura en voz alta con una voz **en la nube** (OpenAI, ElevenLabs, Azure, Fish Audio, Inworld) | El texto que se lee se envía a ese proveedor, con tu API key. |
 | Lectura en voz alta con **tu propio servidor** | El texto se envía solo a la dirección que escribiste. |
-| Claves de los servicios de voz y dictado | Guardadas en el almacenamiento seguro del teléfono. Se envían solo a su propio servicio. |
+| API keys de los servicios de voz y dictado | Guardadas en el almacenamiento seguro del teléfono. Se envían solo a su propio servicio. |
 | Configuración (dirección de la máquina y usuario, tema, idioma, teclas que configuras) | Guardada en el teléfono (en iPhone también forma parte de tus propias copias de seguridad). Nunca se envía a ningún servidor de Remote Shell. |
 
 Cuando usas un proveedor en la nube, lo que le envías queda sujeto a su propia política de privacidad.
@@ -60,6 +61,7 @@ segundo plano: la app mantiene su conexión hasta 15 minutos en segundo plano, y
 | Micrófono, reconocimiento de voz | Solo mientras dictas. |
 | Cámara | Solo cuando decides tomar una foto para enviarla a un agente. |
 | Agregar a Fotos (iPhone) | Solo cuando tocas "Guardar en fotos" en una imagen. |
+| Almacenamiento (solo Android 9) | Solo cuando tocas "Guardar en fotos" en una imagen. |
 | Notificaciones | Para avisarte cuando un agente termina o te necesita. |
 | Audio en segundo plano | Para que la lectura siga con la pantalla apagada o con otra app delante. |
 | Excepción de batería (Android) | Para que la conexión, y con ella los avisos de los agentes, no se corte con la app en segundo plano. |

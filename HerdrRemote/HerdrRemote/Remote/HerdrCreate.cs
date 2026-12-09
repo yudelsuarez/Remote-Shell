@@ -117,7 +117,7 @@ internal sealed class HerdrCreate(CoreApi api, HerdrAgents agents, bool windows)
 		return (await FactsAsync(ct).ConfigureAwait(false)).Home;
 	}
 
-	// Read the latest document and edit it in place. `edit` receives null for an unwritten document; false skips the write.
+	// Read the latest document and edit it in place. An unwritten document is left unchanged without calling `edit`; false from `edit` skips the write.
 	// Write using compare-and-set; on a version conflict, reread and reapply the edit, up to three attempts.
 	// Other failures (connection loss, timeout or core errors) propagate.
 	public async Task<DocEdit> EditDocumentAsync(Func<JsonNode?, bool> edit, CancellationToken ct)
@@ -163,7 +163,7 @@ internal sealed class HerdrCreate(CoreApi api, HerdrAgents agents, bool windows)
 
 	// Apply herdr-app close rules using live panes: a non-closable pane cannot close; closing the last pane closes its tab,
 	// and closing the last tab closes its space. Panes include live terminals and mod panes; only tabs with such panes count.
-	// Return null if the target is gone or has no space, since an unplaced terminal has no pane to close.
+	// Return null if the target is gone or has no space: an unplaced terminal has no pane (Arrange.PaneClose ends it as a terminal).
 	public ClosePlan? PlanClose(string spaceId, string? tabId, string? pane)
 	{
 		if (agents.Arranged.Find(space => space.Id == spaceId && space.Id.Length > 0) is not { } space) { return null; }
@@ -208,16 +208,6 @@ internal sealed class HerdrCreate(CoreApi api, HerdrAgents agents, bool windows)
 			doomed.AddRange(live.Where(t => t.Parent == parent && !t.Kept && !doomed.Contains(t.Address)).Select(t => t.Address).ToList());
 		}
 		return doomed;
-	}
-
-	// Whether this phone started the terminal in the last 30 s.
-	public bool IsBorn(string address)
-	{
-		lock (_bornLock)
-		{
-			ForgetOld();
-			return _born.ContainsKey(address);
-		}
 	}
 
 	// Check and remove a terminal from the recent-launch set atomically, so each launch is reported at most once.

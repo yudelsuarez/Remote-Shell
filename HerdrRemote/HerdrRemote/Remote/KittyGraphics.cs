@@ -12,7 +12,10 @@ namespace HerdrRemote.Remote;
 internal sealed record KittyImage(long Id, byte[] Png, int Width, int Height);
 
 // Handle kitty graphics before xterm.js, which does not draw these images (sw.kovidgoyal.net/kitty/graphics-protocol).
-// Remove graphics APCs (ESC _ G ... ESC \) from output; pass all other APCs through unchanged.
+// Remove graphics APCs (ESC _ G ... ESC \) from output; every other APC goes to the terminal as it arrives, unbuffered.
+// A graphics APC ends without effect at CAN, SUB or an ESC that does not start ESC \, as the terminal's own parser ends an
+// APC, and at any byte outside ASCII, since graphics content is ASCII only. An unterminated ESC _ G (binary output)
+// therefore cannot hold back the output that follows it.
 // Transmissions (a=t or a=T) raise Transmitted. Support base64, m=1 chunking and o=z zlib; preserve PNG f=100 and convert
 // raw RGB f=24 or RGBA f=32 to PNG. Only direct payloads (t=d) are supported, not file-based transfers.
 // Placements (a=T or a=p) emit OSC 5113 "token;p;id;cols;rows;x;y;w;h" for the view to draw at the cursor. Token is this app run's
@@ -38,10 +41,10 @@ internal sealed class KittyGraphics
 	// Drop APC text above this limit: enough for an unchunked MaxImage payload in base64 plus command keys.
 	private const int MaxApc = MaxImage * 4 / 3 + 4096;
 
-	private enum State { Ground, Escape, Apc, ApcEscape }
+	private enum State { Ground, Escape, ApcStart, Apc, ApcEscape }
 
 	private State _state;
-	// Buffer the APC after ESC _. Release oversized backing storage after processing so one large image does not
+	// Buffer the graphics APC after ESC _. Release oversized backing storage after processing so one large image does not
 	// retain its allocation for the stream's lifetime.
 	private ArrayBufferWriter<byte> _apc = new(4096);
 	private const int KeptCapacity = 1024 * 1024;
@@ -106,12 +109,7 @@ internal sealed class KittyGraphics
 					}
 					break;
 				case State.Escape:
-					if (b == (byte)'_')
-					{
-						_apc.ResetWrittenCount();
-						_apcOverflow = false;
-						_state = State.Apc;
-					}
+					if (b == (byte)'_') { _state = State.ApcStart; }
 					else
 					{
 						// Not an APC: pass the escape through and reprocess this byte as plain input; it may begin another escape.
@@ -121,11 +119,30 @@ internal sealed class KittyGraphics
 						i--;
 					}
 					break;
+				case State.ApcStart:
+					if (b == (byte)'G')
+					{
+						_apc.ResetWrittenCount();
+						_apcOverflow = false;
+						_state = State.Apc;
+						i--;
+					}
+					else
+					{
+						// Not graphics: pass the APC introducer through and reprocess this byte as plain input.
+						output.Write("\u001b_"u8);
+						_state = State.Ground;
+						start = i;
+						i--;
+					}
+					break;
 				case State.Apc:
 				{
-					// Copy the entire run up to the next ESC or end of input.
-					int esc = input[i..].IndexOf((byte)0x1b);
-					int end = esc < 0 ? input.Length : i + esc;
+					// Copy the entire run up to the next ESC, CAN, SUB, byte outside ASCII or end of input.
+					int stop = input[i..].IndexOfAny((byte)0x1b, (byte)0x18, (byte)0x1a);
+					int high = (stop < 0 ? input[i..] : input.Slice(i, stop)).IndexOfAnyInRange((byte)0x80, (byte)0xff);
+					if (high >= 0) { stop = high; }
+					int end = stop < 0 ? input.Length : i + stop;
 					ReadOnlySpan<byte> run = input[i..end];
 					int room = MaxApc - _apc.WrittenCount;
 					if (run.Length <= room) { _apc.Write(run); }
@@ -134,42 +151,49 @@ internal sealed class KittyGraphics
 						_apc.Write(run[..room]);
 						_apcOverflow = true;
 					}
-					if (esc >= 0) { _state = State.ApcEscape; }
-					i = esc < 0 ? input.Length - 1 : end;
+					if (stop < 0) { i = input.Length - 1; }
+					else if (input[end] == 0x1b)
+					{
+						_state = State.ApcEscape;
+						i = end;
+					}
+					else
+					{
+						// CAN, SUB or a byte outside ASCII ends the APC without effect; the byte itself goes on as plain input.
+						Abandon();
+						_state = State.Ground;
+						start = end;
+						i = end;
+					}
 					break;
 				}
 				case State.ApcEscape:
 					if (b == (byte)'\\')
 					{
-						// Drop oversized APCs without leaking their truncated prefix into terminal output.
-						// For graphics APCs, retain only enough to read keys and answer oversized transmissions with EINVAL.
-						bool graphics = _apc.WrittenCount > 0 && _apc.WrittenSpan[0] == (byte)'G';
-						if (graphics) { Command(_apc.WrittenSpan[1..], output, _apcOverflow); }
-						else if (!_apcOverflow)
-						{
-							// Pass non-graphics APCs through unchanged.
-							output.Write("\u001b_"u8);
-							output.Write(_apc.WrittenSpan);
-							output.Write("\u001b\\"u8);
-						}
-						if (_apc.Capacity > KeptCapacity) { _apc = new ArrayBufferWriter<byte>(4096); }
+						// An oversized APC keeps only enough to read keys and answer an oversized transmission with EINVAL.
+						Command(_apc.WrittenSpan[1..], output, _apcOverflow);
+						Abandon();
 						_state = State.Ground;
 						start = i + 1;
 					}
 					else
 					{
-						if (_apc.WrittenCount < MaxApc - 1)
-						{
-							_apc.Write("\u001b"u8);
-							_apc.Write(input.Slice(i, 1));
-						}
-						else { _apcOverflow = true; }
-						_state = State.Apc;
+						// Any other escape ends the APC without effect and is processed as a new escape.
+						Abandon();
+						_state = State.Escape;
+						i--;
 					}
 					break;
 			}
 		}
 		if (_state == State.Ground) { output.Write(input[start..]); }
+	}
+
+	// Forget the buffered APC and release an oversized buffer.
+	private void Abandon()
+	{
+		if (_apc.Capacity > KeptCapacity) { _apc = new ArrayBufferWriter<byte>(4096); }
+		else { _apc.ResetWrittenCount(); }
 	}
 
 	// Parse "key=value,...;payload". For APCs exceeding MaxApc, command holds only the prefix needed to read keys.

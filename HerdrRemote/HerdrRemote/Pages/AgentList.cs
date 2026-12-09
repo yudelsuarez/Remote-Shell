@@ -516,8 +516,8 @@ internal sealed class AgentList
 			grid.Add(index);
 			grid.Add(name, pending ? 2 : 1);
 			if (!pending) { grid.Add(new Label { Style = App.Res<Style>("Row.PaneAddr"), Text = row.Key }, 2); }
-			// A loose terminal's row opens its pane and, held, opens its menu (Move this pane…). A pending tab's pane and another
-			// machine's terminal (an address with "/", which cannot move here) only open.
+			// A loose terminal's row opens its pane and, held, opens its menu (Move this pane…, Close pane). A pending tab's pane
+			// and another machine's terminal (an address with "/", which cannot move here) only open.
 			Button? button = null;
 			if (pending || row.Key.Contains('/', StringComparison.Ordinal))
 			{

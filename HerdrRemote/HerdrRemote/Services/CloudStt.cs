@@ -3,7 +3,7 @@ using Languages;
 
 namespace HerdrRemote.Services;
 
-// Records a WAV through AudioRecorder and uploads it through TtsClient.TranscribeAsync after the user stops; transcription is not streamed.
+// Records through AudioRecorder and uploads it through TtsClient.TranscribeAsync after the user stops; transcription is not streamed.
 // Uses the key saved for the same provider's voice through App.GetApiKeyAsync. Failed uploads keep the recording for retry;
 // success, discard or the next recording start deletes it.
 internal sealed class CloudStt(string id, string name) : ISpeechToText

@@ -201,9 +201,6 @@
     <Style x:Key="Grp.Count" TargetType="Label" BasedOn="{StaticResource Lst.Sub}">
         <Setter Property="VerticalOptions" Value="Center"/>
     </Style>
-    <Style x:Key="Reader.Phase" TargetType="Label" BasedOn="{StaticResource Grp.Count}">
-        <Setter Property="HorizontalTextAlignment" Value="End"/>
-    </Style>
 
     <!-- The header stays 48 points high in either orientation, with text on the left and controls on the right.
          The subtitle gets its own row only when a custom leading view is present. -->
@@ -902,15 +899,6 @@
             </VisualStateGroupList>
         </Setter>
     </Style>
-    <Style x:Key="Btn.SquareOutline" TargetType="Button" BasedOn="{StaticResource Btn.Square}">
-        <Setter Property="FontSize" Value="20"/>
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Ink}, Dark={StaticResource InkDark}}"/>
-        <Setter Property="BackgroundColor" Value="Transparent"/>
-        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource Line2}, Dark={StaticResource Line2Dark}}"/>
-        <Setter Property="BorderWidth" Value="1"/>
-        <Setter Property="WidthRequest" Value="46"/>
-        <Setter Property="HeightRequest" Value="46"/>
-    </Style>
 
     <!-- ── Form fields ── -->
     <Style x:Key="Fld" TargetType="Border">
@@ -1238,9 +1226,6 @@
         <Setter Property="VerticalOptions" Value="Start"/>
         <Setter Property="BackgroundColor" Value="Transparent"/>
         <Setter Property="HeightRequest" Value="22"/>
-    </Style>
-    <Style x:Key="Sht.Cards" TargetType="VerticalStackLayout">
-        <Setter Property="Spacing" Value="10"/>
     </Style>
     <Style x:Key="Sht.Head" TargetType="Grid">
         <Setter Property="Padding" Value="16,0,16,8"/>

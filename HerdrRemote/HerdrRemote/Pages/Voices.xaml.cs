@@ -77,8 +77,8 @@ public partial class Voices : ContentPage
 		base.OnDisappearing();
 	}
 
-	// The state changes off the UI thread; only the Connection row follows it.
-	private void Session_StateChanged() => MainThread.BeginInvokeOnMainThread(ShowConnection);
+	// Only the Connection row follows the state; HerdrSession raises the change on the UI thread.
+	private void Session_StateChanged() => ShowConnection();
 
 	private void ShowConnection()
 	{

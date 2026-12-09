@@ -14,8 +14,9 @@ public sealed class FormSheet : ContentView
 
 	// Primary labels the button; Act handles its text. Label appears above the field and Hint below it.
 	// A null Text preserves the field's current value.
+	// Secret hides the typed text (an API key).
 	public sealed record Form(string Title, string Primary, Func<string, Task<Outcome>> Act,
-		string? Label = null, string? Hint = null, string? Text = null);
+		string? Label = null, string? Hint = null, string? Text = null, bool Secret = false);
 
 	private readonly Action<string?> _close;
 	private readonly Label _title = new() { Style = App.Res<Style>("Sht.Title"), LineBreakMode = LineBreakMode.WordWrap };
@@ -103,6 +104,7 @@ public sealed class FormSheet : ContentView
 	{
 		_title.Text = _form.Title;
 		if (_form.Text is not null) { _entry.Text = _form.Text; }
+		_entry.IsPassword = _form.Secret;
 		_label.Text = _form.Label ?? "";
 		_label.IsVisible = _form.Label is not null;
 		_hint.Text = _form.Hint ?? "";

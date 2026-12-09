@@ -17,7 +17,7 @@ internal sealed class DictationSession
 	internal static readonly TimeSpan RunLimit = TimeSpan.FromMinutes(10);
 	internal static readonly TimeSpan LimitWarning = TimeSpan.FromSeconds(30);
 	// Input level that resets the silence timer; partial recognition results also reset it.
-	private const float Sound = 0.35f;
+	private const float Sound = AudioLevel.Speech;
 
 	private enum RunState { Idle, Listening, Transcribing }
 
@@ -191,7 +191,7 @@ internal sealed class DictationSession
 		// Again right before the microphone opens: a read that became ready during the checks above is paused now. One that becomes
 		// ready later starts paused, because the run is Listening from here on with no wait in between.
 		PauseReading();
-		try { dictation = provider.Start(language, DictationTerms.All); }
+		try { dictation = provider.Start(language, DictationTerms.Current); }
 		catch (Exception ex)
 		{
 			Debug.WriteLine($"[Dictation] start failed: {ex.GetType().Name}");
@@ -205,10 +205,11 @@ internal sealed class DictationSession
 		_open.Add(key);
 		Status = "";
 		StatusIsError = false;
+		// A provider that shows quick text keeps sending it after the microphone stops, until its final text arrives.
 		dictation.Partial += live => MainThread.BeginInvokeOnMainThread(() =>
 		{
-			if (_run != run || _runState != RunState.Listening) { return; }
-			run.Live = live;
+			if (_run != run || _runState == RunState.Idle) { return; }
+			run.Live = DictationBanned.Clean(live);
 			run.Heard = true;
 			run.ActiveAt = Environment.TickCount64;
 			Changed?.Invoke();
@@ -250,7 +251,9 @@ internal sealed class DictationSession
 
 	private void Commit(Run run, string segment)
 	{
-		if (_run != run || run.Closed || string.IsNullOrWhiteSpace(segment)) { return; }
+		if (_run != run || run.Closed) { return; }
+		segment = DictationBanned.Clean(segment);
+		if (string.IsNullOrWhiteSpace(segment)) { return; }
 		run.Spoken = Glue(run.Spoken, segment.Trim());
 		run.Live = "";
 		run.Heard = true;
@@ -335,7 +338,7 @@ internal sealed class DictationSession
 		Show("", false);
 		SttFailureKind? failure;
 		string text = "";
-		void Got(string segment) => text = segment;
+		void Got(string segment) => text = DictationBanned.Clean(segment);
 		recording.Committed += Got;
 		try { failure = await recording.RetryAsync(); }
 		catch (Exception ex) { Debug.WriteLine($"[Dictation] retry failed: {ex.GetType().Name}"); failure = SttFailureKind.Unknown; }

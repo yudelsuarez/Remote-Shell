@@ -189,21 +189,6 @@ public class i18n : IMarkupExtension
 
         return Key;
     }
-
-    // One English word the Spanish web says differently per entity (Active: credit note "Activa", product "Activo"). The catalog line is
-    // "context|Key=Spanish"; without it (and in English) the plain key applies.
-    public static string Translate(string context, string Key)
-    {
-        if (defaultLanguageCode != "en-US"
-            && languages.TryGetValue(defaultLanguageCode, out Dictionary<string, string>? catalog)
-            && catalog.TryGetValue($"{context}|{Key}", out string? converted))
-        {
-            return converted;
-        }
-
-        return Translate(Key);
-    }
-
 }
 
 public class LanguagesData

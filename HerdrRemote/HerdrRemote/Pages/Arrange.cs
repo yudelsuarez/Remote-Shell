@@ -54,7 +54,7 @@ internal static class Arrange
 					await TabMenuAsync(host, create, ask.SpaceId, ask.TabId, ask.Address);
 					break;
 				case AskKind.Agent:
-					await AgentMenuAsync(host, ask.Address);
+					await AgentMenuAsync(host, create, ask.Address);
 					break;
 				case AskKind.ClosePane:
 					await ClosePaneAsync(host, create, ask.Address);
@@ -98,10 +98,19 @@ internal static class Arrange
 	// Whether a space has a menu: every space (Close; New tab and the note for a pending one); the Mac's own group has none.
 	public static bool HasSpaceMenu(AgentSpace space) => space.Id.Length > 0;
 
-	// Offer Close pane only when connected, inside a space, and allowed by the block's closability rules.
-	// The pane sheet and menu share this check.
-	public static bool CanClosePane(string address) =>
-		Create() is { } create && SpaceOf(address) is { Id.Length: > 0 } space && create.PlanClose(space.Id, null, address) is not null;
+	// Offer Close pane only when connected and the pane has a close plan. The pane sheet and the menus share this check.
+	public static bool CanClosePane(string address) => Create() is { } create && PaneClose(create, address) is not null;
+
+	// A pane's close plan. One a space holds follows the desktop app's pane.close rules (the block's closability, the last
+	// pane closing its tab or space). One no space holds (a sub-agent or another terminal started outside the layout) has
+	// no pane on the machine, so it follows the desktop app's terminal.kill: the terminal and its sub-agent tree end.
+	// Another machine's terminal (its address has a "/") is left alone, as in Move and in the list.
+	private static ClosePlan? PaneClose(HerdrCreate create, string address) => SpaceOf(address) switch
+	{
+		{ Id.Length: > 0 } space => create.PlanClose(space.Id, null, address),
+		{ } loose when !address.Contains('/', StringComparison.Ordinal) => new ClosePlan(CloseLevel.Pane, loose, null, [address], 0, 0),
+		_ => null,
+	};
 
 	// A pane moves when its tree holds it (as for a split), or when it is in no space yet and a placed space can take it; a pane of
 	// a pending tab waits. Another machine's terminal (its address has a "/") is never placed in this machine's layout.
@@ -257,13 +266,21 @@ internal static class Arrange
 
 	// Tab menu matches herdr-app: Rename, New tab, separator, Close.
 	// Pending tabs have no Root yet, so they show a waiting note instead of Rename.
-	// A pane row's hold: its tab's menu, with Move this pane… for the row's pane (address); a terminal in no space gets only that.
+	// A pane row's hold: its tab's menu, with Move this pane… for the row's pane (address); a terminal in no space gets that
+	// and Close pane, each when it applies.
 	private static async Task TabMenuAsync(ArrangeHost host, HerdrCreate create, string spaceId, string tabId, string address)
 	{
 		MenuSheet.Row move = new(i18n.Translate("Move this pane…"), Glyph: "\uE96D");
 		if (App.Herdr.Agents.Arranged.Find(s => s.Id == spaceId)?.Tabs.Find(t => t.Id == tabId) is not { } tab)
 		{
-			if (spaceId.Length == 0 && CanMove(address) && App.Herdr.Agents.Terminals.GetValueOrDefault(address) is { } loose && await MenuSheet.PopAsync(PaneName(loose), [move], lead: Mark(loose.Mark), subtitle: address, CanInsert: host.CanInsert) == move) { await MoveAsync(host, create, address); }
+			if (spaceId.Length > 0 || App.Herdr.Agents.Terminals.GetValueOrDefault(address) is not { } loose) { return; }
+			MenuSheet.Row closePane = ClosePaneRow();
+			bool moves = CanMove(address), closes = CanClosePane(address);
+			List<MenuSheet.Entry> looseEntries = [.. moves ? [move] : Array.Empty<MenuSheet.Entry>(), .. moves && closes ? [new MenuSheet.Separator()] : Array.Empty<MenuSheet.Entry>(), .. closes ? [closePane] : Array.Empty<MenuSheet.Entry>()];
+			if (looseEntries.Count == 0) { return; }
+			MenuSheet.Row? picked = await MenuSheet.PopAsync(PaneName(loose), looseEntries, lead: Mark(loose.Mark), subtitle: address, CanInsert: host.CanInsert);
+			if (picked == move) { await MoveAsync(host, create, address); }
+			else if (picked == closePane) { await ClosePaneAsync(host, create, address); }
 			return;
 		}
 		MenuSheet.Row rename = new(i18n.Translate("Rename"), Glyph: Pen);
@@ -280,21 +297,18 @@ internal static class Arrange
 	// Rename uses herdr-app's Lucide square-pen icon.
 	private const string Pen = "\uE95D";
 
-	// Rename a space (null tabId) or tab in a FormSheet. Titles are "Rename space" / "Rename tab"; the Name field
-	// selects the document's current name, or is empty for an automatic name. Hints explain folder / number fallbacks.
-	// Save trims text into spaces[i].name or tabs[j].name via EditDocumentAsync: read, edit in place, compare-and-set,
-	// at most three attempts. Document events refresh the list. After three conflicts, keep the sheet open with
-	// "The layout changed on the machine. Try again."; connection or core errors also keep it open with their message.
-	// If the space or tab disappears, write nothing and close the sheet. Cancel makes no change.
-	private static async Task RenameAsync(ArrangeHost host, HerdrCreate create, string spaceId, string? tabId)
+	// Rename a space (null tabId), a tab, or a pane (its address) in a FormSheet. Titles are "Rename space" / "Rename tab" /
+	// "Rename pane"; the Name field selects the document's current name, or is empty for an automatic name. Hints explain the
+	// folder / number / own-name fallbacks. Save trims text into spaces[i].name, tabs[j].name or the pane's block title (where
+	// the desktop app's pane.rename keeps it) via EditDocumentAsync: read, edit in place, compare-and-set, at most three attempts.
+	// Document events refresh the list. After three conflicts, keep the sheet open with "The layout changed on the machine.
+	// Try again."; connection or core errors also keep it open with their message. If the space, tab or pane disappears,
+	// write nothing and close the sheet. Cancel makes no change.
+	private static async Task RenameAsync(ArrangeHost host, HerdrCreate create, string spaceId, string? tabId, string? pane = null)
 	{
-		JsonObject? space = HerdrLayout.Spaces(App.Herdr.Agents.LayoutDocument).FirstOrDefault(s => HerdrLayout.Id(s) == spaceId);
-		JsonObject? tab = space is null || tabId is null ? null : HerdrLayout.Tabs(space).FirstOrDefault(t => HerdrLayout.Id(t) == tabId);
-		if (space is null || (tabId is not null && tab is null)) { return; }
-		string given = (tab ?? space)["name"] is JsonValue value && value.TryGetValue(out string? name) ? name : "";
-		FormSheet.Form form = new(i18n.Translate(tabId is null ? "Rename space" : "Rename tab"),
-			i18n.Translate("Save"), SaveAsync,
-			i18n.Translate("Name"), i18n.Translate(tabId is null ? "Empty: named after its folder" : "Empty: its number"), given);
+		if (Named(App.Herdr.Agents.LayoutDocument, spaceId, tabId, pane) is not { } named) { return; }
+		string given = named.Node[named.Field] is JsonValue value && value.TryGetValue(out string? name) ? name : "";
+		FormSheet.Form form = new(i18n.Translate(pane is not null ? "Rename pane" : tabId is null ? "Rename space" : "Rename tab"), i18n.Translate("Save"), SaveAsync, i18n.Translate("Name"), i18n.Translate(pane is not null ? "Empty: its own name" : tabId is null ? "Empty: named after its folder" : "Empty: its number"), given);
 		// The keyboard comes up on the field once the sheet has slid up (FormSheet.Shown), the given name selected.
 		await FormSheet.PopAsync(form, sheet => sheet.Shown += sheet.FocusField, host.CanInsert);
 
@@ -303,7 +317,7 @@ internal static class Arrange
 			string wanted = text.Trim();
 			try
 			{
-				DocEdit edit = await create.EditDocumentAsync(document => SetName(document, spaceId, tabId, wanted), CancellationToken.None);
+				DocEdit edit = await create.EditDocumentAsync(document => SetName(document, spaceId, tabId, pane, wanted), CancellationToken.None);
 				return edit == DocEdit.Conflicted ? new FormSheet.Outcome(i18n.Translate("The layout changed on the machine. Try again.")) : new FormSheet.Outcome(null, wanted);
 			}
 			catch (Exception ex)
@@ -314,14 +328,25 @@ internal static class Arrange
 		}
 	}
 
-	// Sets the name of the space (tabId null) or the tab in the freshly read document; false (nothing to write) when it is gone or
-	// already has that name.
-	private static bool SetName(JsonNode? document, string spaceId, string? tabId, string name)
+	// What a rename writes: the space (tabId null) or the tab and its "name", or the pane's block and its "title"; null when
+	// it is gone.
+	private static (JsonObject Node, string Field)? Named(JsonNode? document, string spaceId, string? tabId, string? pane)
 	{
+		if (pane is not null) { return HerdrLayout.FindTabOf(document, pane) is { Tab: var held } && held["root"] is JsonObject root && HerdrLayout.FindBlock(root, pane) is { } block ? (block, "title") : null; }
 		JsonObject? space = HerdrLayout.Spaces(document).FirstOrDefault(s => HerdrLayout.Id(s) == spaceId);
 		JsonObject? target = tabId is null ? space : space is null ? null : HerdrLayout.Tabs(space).FirstOrDefault(t => HerdrLayout.Id(t) == tabId);
-		if (target is null || (target["name"] is JsonValue value && value.TryGetValue(out string? now) && now == name)) { return false; }
-		target["name"] = name;
+		return target is null ? null : (target, "name");
+	}
+
+	// Sets that name in the freshly read document; false (nothing to write) when it is gone or already has that name. An
+	// unnamed pane has no title at all, as before the desktop app's first pane.rename.
+	private static bool SetName(JsonNode? document, string spaceId, string? tabId, string? pane, string name)
+	{
+		if (Named(document, spaceId, tabId, pane) is not { } named) { return false; }
+		string now = named.Node[named.Field] is JsonValue value && value.TryGetValue(out string? held) ? held : "";
+		if (pane is not null && name.Length == 0) { return named.Node.Remove(named.Field); }
+		if (now == name && named.Node.ContainsKey(named.Field)) { return false; }
+		named.Node[named.Field] = name;
 		return true;
 	}
 
@@ -399,19 +424,38 @@ internal static class Arrange
 			}
 		}
 		if (space is null) { return; }
-		LayoutMove move = pick.Act switch
+		await MoveToAsync(host, create, api, pane, pick.Act switch
 		{
 			MoveSheet.Act.NoSpace => new LayoutMove(tree, MoveTo.NoSpace),
 			MoveSheet.Act.Beside => new LayoutMove(tree, MoveTo.Beside, space.Id, "", pick.Value, axis),
 			_ => new LayoutMove(tree, MoveTo.NewTab, space.Id, HerdrCreate.NewId("tb")),
-		};
+		});
+	}
+
+	// Send a kept sub-agent back under its parent, as the desktop app's terminal.park ("Send back"): its pane goes and it keeps
+	// running. It is Move's No space for a pane that has a parent.
+	private static async Task SendBackAsync(ArrangeHost host, HerdrCreate create, string address)
+	{
+		if (!CanSendBack(address) || App.Herdr.Agents.Terminals.GetValueOrDefault(address) is not { } pane || App.Herdr.Api is not { } api) { return; }
+		await MoveToAsync(host, create, api, pane, new LayoutMove(Tree(address), MoveTo.NoSpace));
+	}
+
+	// Send back is offered for a pane the layout holds whose parent is live.
+	private static bool CanSendBack(string address) => CanSplit(address) && App.Herdr.Agents.Terminals.GetValueOrDefault(address)?.Parent is { } parent && App.Herdr.Agents.Terminals.ContainsKey(parent);
+
+	// Carry out a move of a pane with its tree (move.Tree, the pane first).
+	private static async Task MoveToAsync(ArrangeHost host, HerdrCreate create, CoreApi api, AgentTerminal pane, LayoutMove move)
+	{
+		HerdrAgents agents = App.Herdr.Agents;
+		string address = pane.Address;
+		IReadOnlyList<string> tree = move.Tree;
 		// The same move on a copy of the layout tells what it would do: a target gone, or spaces it would close.
 		JsonNode? trial = agents.LayoutDocument?.DeepClone();
 		LayoutSplit planned = HerdrLayout.Move(trial, move, agents.Terminals.ContainsKey, HerdrCreate.NewId);
 		if (planned != LayoutSplit.Done)
 		{
 			// A space gone meanwhile is a layout that changed, not a pane that is gone.
-			bool spaceGone = move.To != MoveTo.NoSpace && !HerdrLayout.Spaces(agents.LayoutDocument).Any(s => HerdrLayout.Id(s) == space.Id);
+			bool spaceGone = move.To != MoveTo.NoSpace && !HerdrLayout.Spaces(agents.LayoutDocument).Any(s => HerdrLayout.Id(s) == move.SpaceId);
 			await MoveFailedAsync(host, address, spaceGone ? null : planned);
 			return;
 		}
@@ -539,10 +583,10 @@ internal static class Arrange
 		foreach (string address in kill) { await api.KillAsync(address, CancellationToken.None); }
 	}
 
-	// Close pane from the sheet or menu follows herdr-app's pane.close rules.
+	// Close pane from the sheet or a menu, by the pane's close plan.
 	private static async Task ClosePaneAsync(ArrangeHost host, HerdrCreate create, string address)
 	{
-		if (SpaceOf(address) is { Id.Length: > 0 } space && create.PlanClose(space.Id, null, address) is { } plan) { await CloseAsync(host, create, plan); }
+		if (PaneClose(create, address) is { } plan) { await CloseAsync(host, create, plan); }
 	}
 
 	// What a failed step shows: the core's message, "Connection lost" when the line dropped, else the generic error.
@@ -558,9 +602,9 @@ internal static class Arrange
 	private static string Count(int n, string one, string many) =>
 		n == 1 ? i18n.Translate(one) : string.Format(CultureInfo.CurrentCulture, i18n.Translate(many), n);
 
-	// A pane's shown name (the pane sheet's head, its map's pieces, the pane menu's title): its agent's program name, else the
-	// terminal's name, as herdr-app's pane header.
-	internal static string PaneName(AgentTerminal terminal) => HerdrAgents.ProgramName(terminal.App) is { Length: > 0 } program ? program : terminal.Name;
+	// A pane's shown name (the pane sheet's head, its map's pieces, the pane menu's title): the name someone gave it, else its
+	// agent's program name, else the terminal's name, as the desktop app's pane header.
+	internal static string PaneName(AgentTerminal terminal) => terminal.Given ?? (HerdrAgents.ProgramName(terminal.App) is { Length: > 0 } program ? program : terminal.Name);
 
 	// The remote home for paths shown with "~"; a failed lookup leaves the full path visible.
 	internal static async Task<string?> HomeAsync()
@@ -574,9 +618,11 @@ internal static class Arrange
 		}
 	}
 
-	// Pane menu: Split right, Split down (CanSplit); Find in terminal; Pin / Unpin (agents only);
-	// Read aloud or Stop reading; separator; Close pane (CanClosePane).
-	// Ungrouped terminals offer only Find, Pin / Unpin, and Read aloud. Read invokes the page's existing read-key action.
+	// Pane menu, in the desktop app's order with the phone's own rows between: Rename (a pane the layout holds); Split right, Split
+	// down (CanSplit); Move; Find in terminal; Pin / Unpin (agents only); Read aloud or Stop reading; Send back to its parent
+	// (CanSendBack); separator; Close pane (CanClosePane). The desktop app's Zoom and right-click routing belong to the Mac's own
+	// screen and mouse, so they are not here.
+	// A terminal no space holds has no splits. Read invokes the page's existing read-key action.
 	private static async Task PaneMenuAsync(ArrangeHost host, HerdrCreate create, string address)
 	{
 		if (App.Herdr.Agents.Terminals.GetValueOrDefault(address) is not { } pane) { return; }
@@ -584,13 +630,17 @@ internal static class Arrange
 		MenuSheet.Row find = new(i18n.Translate("Find in terminal"), Glyph: "");
 		MenuSheet.Row pin = new(i18n.Translate(pane.Pinned ? "Unpin" : "Pin"), Glyph: "");
 		MenuSheet.Row read = new(i18n.Translate(reading ? "Stop reading" : "Read aloud"), Glyph: reading ? "" : "");
-		MenuSheet.Row close = new(i18n.Translate("Close pane"), Glyph: "", Need: true);
+		MenuSheet.Row close = ClosePaneRow();
 		MenuSheet.Row splitRight = new(i18n.Translate("Split right"), Glyph: "");
 		MenuSheet.Row splitDown = new(i18n.Translate("Split down"), Glyph: "");
 		MenuSheet.Row move = new(i18n.Translate("Move"), Glyph: "");
-		List<MenuSheet.Entry> entries = [.. CanSplit(address) ? [splitRight, splitDown] : Array.Empty<MenuSheet.Entry>(), .. CanMove(address) ? [move] : Array.Empty<MenuSheet.Entry>(), find];
+		MenuSheet.Row rename = new(i18n.Translate("Rename"), Glyph: Pen);
+		MenuSheet.Row back = new(string.Format(CultureInfo.CurrentCulture, i18n.Translate("Send back to {0}"), pane.Parent is { } parent && App.Herdr.Agents.Terminals.GetValueOrDefault(parent) is { } owner ? PaneName(owner) : ""), Glyph: "\uE96D");
+		bool held = HerdrLayout.FindTabOf(App.Herdr.Agents.LayoutDocument, address) is not null;
+		List<MenuSheet.Entry> entries = [.. held ? [rename] : Array.Empty<MenuSheet.Entry>(), .. CanSplit(address) ? [splitRight, splitDown] : Array.Empty<MenuSheet.Entry>(), .. CanMove(address) ? [move] : Array.Empty<MenuSheet.Entry>(), find];
 		if (pane.Word is not null) { entries.Add(pin); }
 		entries.Add(read);
+		if (CanSendBack(address)) { entries.Add(back); }
 		if (CanClosePane(address)) { entries.AddRange([new MenuSheet.Separator(), close]); }
 		string? home = null;
 		try { home = (await create.FactsAsync(CancellationToken.None)).Home; }
@@ -598,6 +648,8 @@ internal static class Arrange
 		string subtitle = App.Herdr.Agents.FolderOf(address) is { Length: > 0 } folder ? $"{address} · {(home is null ? folder : RemotePath.Tilde(folder, home, RemotePath.IsWindows(home)))}" : address;
 		MenuSheet.Row? row = await MenuSheet.PopAsync(PaneName(pane), entries, lead: Mark(pane.Mark), subtitle: subtitle, CanInsert: host.CanInsert);
 		if (row == move) { await MoveAsync(host, create, address); }
+		else if (row == rename) { await RenameAsync(host, create, "", null, address); }
+		else if (row == back) { await SendBackAsync(host, create, address); }
 		else if (row == splitRight) { await SplitAsync(host, create, address, HerdrLayout.Right); }
 		else if (row == splitDown) { await SplitAsync(host, create, address, HerdrLayout.Down); }
 		else if (row == find) { host.Find?.Invoke(); }
@@ -606,15 +658,20 @@ internal static class Arrange
 		else if (row == close) { await ClosePaneAsync(host, create, address); }
 	}
 
-	// Pin sets herdr.pinned to "1"; Unpin removes it. Label events refresh the list.
-	private static async Task AgentMenuAsync(ArrangeHost host, string address)
+	// The menus' Close pane row.
+	private static MenuSheet.Row ClosePaneRow() => new(i18n.Translate("Close pane"), Glyph: "\uE91D", Need: true);
+
+	// An agent row's hold: Pin or Unpin (its pinned label set to "1" or removed; label events refresh the list), then Close pane
+	// when the pane has a close plan.
+	private static async Task AgentMenuAsync(ArrangeHost host, HerdrCreate create, string address)
 	{
 		if (App.Herdr.Agents.Terminals.GetValueOrDefault(address) is not { } agent) { return; }
 		string title = agent.Space.Length > 0 ? agent.Space : agent.Title;
 		string subtitle = agent.Word is { } word ? $"{address} · {PaneStrip.StatusText(word)}" : address;
-		MenuSheet.Row? row = await MenuSheet.PopAsync(title, [new MenuSheet.Row(i18n.Translate(agent.Pinned ? "Unpin" : "Pin"), Glyph: "\uE95F")],
-			lead: Mark(agent.Mark), subtitle: subtitle, CanInsert: host.CanInsert);
-		if (row is null || App.Herdr.Api is not { } api) { return; }
-		await api.LabelAsync(address, "herdr.pinned", agent.Pinned ? "" : "1", CancellationToken.None);
+		MenuSheet.Row pin = new(i18n.Translate(agent.Pinned ? "Unpin" : "Pin"), Glyph: "\uE95F");
+		MenuSheet.Row close = ClosePaneRow();
+		MenuSheet.Row? row = await MenuSheet.PopAsync(title, [pin, .. CanClosePane(address) ? [new MenuSheet.Separator(), close] : Array.Empty<MenuSheet.Entry>()], lead: Mark(agent.Mark), subtitle: subtitle, CanInsert: host.CanInsert);
+		if (row == pin && App.Herdr.Api is { } api) { await api.LabelAsync(address, "herdr.pinned", agent.Pinned ? "" : "1", CancellationToken.None); }
+		else if (row == close) { await ClosePaneAsync(host, create, address); }
 	}
 }

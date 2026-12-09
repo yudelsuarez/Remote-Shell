@@ -52,7 +52,7 @@ llaves que ya están ahí. Con la configuración predeterminada de OpenSSH, usa:
 
 ## 3. Cómo usarla
 
-- **Pestaña Herdr:** tus spaces, sus tabs y paneles, y cada agente con su estado. Toca un panel para abrir su terminal; mantenlo pulsado, o usa su menú, para moverlo a otro tab o space, o sacarlo de su space.
+- **Pestaña Herdr:** tus spaces, sus tabs y paneles, y cada agente con su estado. Toca un panel para abrir su terminal; mantenlo pulsado, o usa su menú, para moverlo a otro tab o space, sacarlo de su space, renombrarlo o cerrarlo.
 - **En una terminal:** la barra de teclas te da Esc, Tab, Ctrl y flechas; el micrófono dicta; mantén pulsado sobre el texto y
   elige **Leer desde aquí** para escucharlo; toca un enlace web para abrirlo o compartirlo.
 - **Pestaña Lector:** pega cualquier texto y escúchalo.

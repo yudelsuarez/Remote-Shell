@@ -5,7 +5,7 @@ namespace HerdrRemote.Pages;
 
 // Find in terminal's bar: the Pane screen floats it below the header (Pane.OpenFind) and runs the search on its
 // terminal (TerminalView.Find, FindStep, FindClose); the terminal's answer comes back through ShowFound. The field owns the system
-// keyboard while it is focused; a tap on the terminal gives the keyboard back to the terminal's hidden field (Pane.Screen_Tapped).
+// keyboard while it is focused.
 public partial class FindBar : ContentView
 {
 	private string? _fromSearchAll;

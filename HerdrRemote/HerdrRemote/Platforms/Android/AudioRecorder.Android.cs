@@ -3,7 +3,7 @@ using Android.Media;
 
 namespace HerdrRemote.Services;
 
-// AudioRecord half of AudioRecorder: 16 kHz mono 16-bit from the microphone, read by one thread that writes the WAV.
+// AudioRecord half of AudioRecorder: 16 kHz mono 16-bit from the microphone, read by one thread that hands it to the recorder.
 internal sealed partial class AudioRecorder
 {
 	private AudioRecord? _record;

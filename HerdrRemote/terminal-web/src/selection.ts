@@ -229,6 +229,8 @@ export class Selection {
     const point = this.pointAt(clientX, y, true);
     if (point !== null) {
       if (this.kept === null) {
+        // History trimmed since the last drawing moved the terminal's own selection; the kept end follows it before the new point is set.
+        this.shift();
         this[this.dragging] = point;
         this.show(true);
       } else if (this.kept.allows(this.dragging, point)) {
@@ -483,15 +485,20 @@ export class Selection {
   // Marking ends at the release: take the place from the terminal's own selection, which moved with trimmed history, and the
   // text it shows at that instant. False when the terminal no longer holds the selection.
   private settle(): boolean {
-    const term = this.deps.term;
-    const drawn = term.getSelectionPosition();
+    if (!this.shift()) { return false; }
+    this.savedText = this.deps.term.getSelection();
+    this.markedRevision = this.deps.revision();
+    return true;
+  }
+
+  // Move both ends by the rows the terminal's own selection moved with trimmed history. False when the terminal no longer holds it.
+  private shift(): boolean {
+    const drawn = this.deps.term.getSelectionPosition();
     const [first] = this.ordered();
     if (drawn === undefined || first === null || this.start === null || this.end === null) { return false; }
     const moved = drawn.start.y - first.row;
     this.start = { col: this.start.col, row: this.start.row + moved };
     this.end = { col: this.end.col, row: this.end.row + moved };
-    this.savedText = term.getSelection();
-    this.markedRevision = this.deps.revision();
     return true;
   }
 

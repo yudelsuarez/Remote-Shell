@@ -6,8 +6,9 @@ Remote Shell uses the following open-source components. Each keeps its own licen
 | Component | Used for | License |
 |---|---|---|
 | [.NET MAUI](https://github.com/dotnet/maui) | App framework (iOS and Android) | MIT |
-| [SSH.NET](https://github.com/sshnet/SSH.NET) | SSH connection to the Mac | MIT |
+| [SSH.NET](https://github.com/sshnet/SSH.NET) | SSH connection to the machine | MIT |
 | [BouncyCastle.Cryptography](https://github.com/bcgit/bc-csharp) | Ed25519 key generation | MIT |
+| [Concentus](https://github.com/lostromb/concentus) | Opus compression of dictation recordings | BSD 3-Clause (the Opus license) |
 | [xterm.js](https://github.com/xtermjs/xterm.js) with `@xterm/addon-fit` and `@xterm/addon-unicode11` | Terminal rendering | MIT |
 | [esbuild](https://github.com/evanw/esbuild) | Building the terminal bundle (development only) | MIT |
 | [Geist and Geist Mono](https://github.com/vercel/geist-font) | App and terminal fonts | SIL Open Font License 1.1 |

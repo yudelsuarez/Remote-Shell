@@ -89,8 +89,9 @@ internal static class SttProviders
 	public static readonly ISpeechToText ElevenLabs = new CloudStt("elevenlabs", "ElevenLabs");
 	public static readonly ISpeechToText Azure = new CloudStt("azure", "Azure");
 	public static readonly ISpeechToText Inworld = new CloudStt("inworld", "Inworld");
+	public static readonly ISpeechToText SelfHosted = new SelfHostedStt();
 
-	public static readonly IReadOnlyList<ISpeechToText> All = [Device, OpenAi, ElevenLabs, Azure, Inworld];
+	public static readonly IReadOnlyList<ISpeechToText> All = [Device, SelfHosted, OpenAi, ElevenLabs, Azure, Inworld];
 
 	public static ISpeechToText Current => All.FirstOrDefault(p => p.Id == App.Setting("stt.provider", "device")) ?? Device;
 
@@ -104,13 +105,42 @@ internal static class SttProviders
 }
 
 // Shared developer terms and tool names for recognition bias in Spanish or English, where supported by the engine.
-// The same list applies to every agent.
+// The same list applies to every agent. The user's own words (setting stt.terms, separated by commas or lines) follow the
+// built-in ones, so an engine that keeps only the end of a long list keeps the user's.
 internal static class DictationTerms
 {
-	public static readonly IReadOnlyList<string> All =
+	public static string Own => App.Setting("stt.terms", "");
+
+	public static IReadOnlyList<string> Current => [.. Fixed.Concat(Split(Own)).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+	internal static IEnumerable<string> Split(string list) => list.Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+	private static readonly IReadOnlyList<string> Fixed =
 	[
 		"space", "workspace", "worktree", "branch", "commit", "path", "pane", "merge", "rebase", "pull request", "push", "stash", "diff",
 		"terminal", "prompt", "token", "repo", "build", "deploy", "debug", "refactor", "script", "shell", "sudo", "git", "npm", "docker",
 		"Claude Code", "Codex", "pi", "OpenCode", "Herdr",
 	];
+}
+
+// Phrases a recognizer invents on silence or noise and the user never says (setting stt.banned, separated by commas or
+// lines). They are removed from every engine's text, whatever their capitals and the punctuation around them.
+internal static class DictationBanned
+{
+	internal const string Default = "Gracias por ver el video";
+
+	public static string List => App.Setting("stt.banned", Default);
+
+	public static string Clean(string text)
+	{
+		if (text.Length == 0) { return text; }
+		foreach (string phrase in DictationTerms.Split(List))
+		{
+			string[] words = phrase.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+			if (words.Length == 0) { continue; }
+			string pattern = @"(?<![\p{L}\p{N}])[¡¿]*" + string.Join(@"[\s\p{P}]+", words.Select(System.Text.RegularExpressions.Regex.Escape)) + @"(?![\p{L}\p{N}])[\p{P}]*";
+			text = System.Text.RegularExpressions.Regex.Replace(text, pattern, "", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		}
+		return System.Text.RegularExpressions.Regex.Replace(text, @"[ \t]{2,}", " ").Trim();
+	}
 }

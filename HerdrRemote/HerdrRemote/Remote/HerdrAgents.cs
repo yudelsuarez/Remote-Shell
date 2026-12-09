@@ -15,8 +15,9 @@ namespace HerdrRemote.Remote;
 // ChangedMs is a Unix-millisecond timestamp for raw 7501 status changes, treating done and idle alike, as herdr-app does.
 // On first discovery use status_ms from the core. Seq increments on any terminal's raw status change to order same-ms changes.
 // TabId comes from the document tree, then herdr.tab, or null. Parent is the core's parent-terminal address, or null.
+// Given is the name someone gave its pane (the desktop app's pane.rename: its block's "title" in the document), or null; Name starts with it.
 // Read size and folder live through SizeOf and FolderOf; cached copies would become stale between passes.
-internal sealed record AgentTerminal(string Address, string Name, string? Word, string? App, string? Mark, string SpaceId, string Space, string? Detail, string Title, bool Pinned, long ChangedMs, long Seq, string? TabId, string? Parent);
+internal sealed record AgentTerminal(string Address, string Name, string? Word, string? App, string? Mark, string SpaceId, string Space, string? Detail, string Title, bool Pinned, long ChangedMs, long Seq, string? TabId, string? Parent, string? Given);
 
 // A tab from herdr-app's document. Name is empty for unnamed tabs. Number is its one-based document position; pending tabs
 // follow the document's tabs. Root is null until herdr-app places a pending tab. Terminals lists live terminals in tree order,
@@ -808,26 +809,10 @@ internal sealed class HerdrAgents
 				: tabName.Length > 0 ? tabName
 				: (known.Index + 1).ToString(CultureInfo.InvariantCulture);
 			labels[address] = (label, listed?.Name);
-			// Its hc name, else its title without its leading marks, else what runs in it, else its address.
-			string name = record["name"]?.GetValue<string>() is { Length: > 0 } named ? named
-				: live.Length > 0 ? live
-				: fgNames[address] is { Length: > 0 } program ? program
-				: address;
-			AgentTerminal terminal = new(
-				address,
-				name,
-				WordOf(address, record),
-				app,
-				MarkOf(record, app),
-				place.SpaceId,
-				"",
-				IsTabNumber(label) ? null : label,
-				"",
-				record["labels"]?["herdr.pinned"]?.GetValue<string>() is { Length: > 0 },
-				_since.GetValueOrDefault(address),
-				_seqs.GetValueOrDefault(address),
-				tabId,
-				record["parent"]?.GetValue<string>());
+			string? given = tab?.Tab["root"] is JsonObject paneRoot && HerdrLayout.FindBlock(paneRoot, address)?["title"] is JsonValue paneTitle && paneTitle.TryGetValue(out string? givenName) && givenName.Length > 0 ? givenName : null;
+			// Its pane's given name, else its hc name, else its title without its leading marks, else what runs in it, else its address.
+			string name = given is not null ? given : record["name"]?.GetValue<string>() is { Length: > 0 } named ? named : live.Length > 0 ? live : fgNames[address] is { Length: > 0 } program ? program : address;
+			AgentTerminal terminal = new(address, name, WordOf(address, record), app, MarkOf(record, app), place.SpaceId, "", IsTabNumber(label) ? null : label, "", record["labels"]?["herdr.pinned"]?.GetValue<string>() is { Length: > 0 }, _since.GetValueOrDefault(address), _seqs.GetValueOrDefault(address), tabId, record["parent"]?.GetValue<string>(), given);
 			terminals[address] = terminal;
 			raw[address] = (cut >= 0 ? where[..cut] : "", record["created_ms"]?.GetValue<long>() ?? 0);
 		}

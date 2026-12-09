@@ -5,7 +5,7 @@ using Foundation;
 
 namespace HerdrRemote.Services;
 
-// AVAudioEngine half of AudioRecorder: the input tap's buffers are converted to 16 kHz mono 16-bit and written to the WAV.
+// AVAudioEngine half of AudioRecorder: the input tap's buffers are converted to 16 kHz mono 16-bit and handed to the recorder.
 internal sealed partial class AudioRecorder
 {
 	private MicEngine? _mic;

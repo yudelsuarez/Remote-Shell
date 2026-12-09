@@ -32,16 +32,17 @@ necesita, lee o escucha la respuesta, dicta el siguiente prompt y envíalo.
   mientras la app está abierta o lleva poco en segundo plano.
 - **Tus paneles como los dejaste.** Un mapa con la distribución de cada tab. Toca un panel para abrirlo, desliza al siguiente,
   abre una terminal nueva o un agente nuevo en cualquier space. Reorganiza desde el teléfono: mueve un panel a otro tab o space,
-  al lado de otro panel, o sácalo de su space.
+  al lado de otro panel, sácalo de su space, renómbralo o ciérralo.
 - **Una terminal de verdad.** Terminal a todo color con barra de teclas (Esc, Tab, Ctrl, flechas), un D-pad flotante con
   esquinas configurables, tus propios atajos y soporte para teclado físico.
 - **Imágenes dentro de la terminal.** Cuando un agente muestra una imagen, aparece ahí mismo. Tócala para verla en pantalla
   completa, amplíala, márcala con el dedo y devuélvesela a ese agente.
 - **Dictado que puedes ver.** Habla en vez de escribir: el texto aparece en vivo en un borrador que puedes corregir antes de
-  enviarlo. Por defecto, el dictado se hace en el propio teléfono.
-- **Te lee las respuestas.** "Leer desde aquí" lee en voz alta la respuesta de un agente, marcando lo que falta y la frase que
-  está sonando. Usa las voces del teléfono, una voz en la nube (OpenAI, ElevenLabs, Azure, Fish Audio, Inworld) o tu propio
+  enviarlo. Por defecto, el dictado se hace en el propio teléfono; también puede hacerlo un servicio en la nube o tu propio
   servidor.
+- **Te lee las respuestas.** "Leer desde aquí" lee en voz alta la respuesta de un agente, marcando suavemente cada
+  frase en pantalla y resaltando la que está sonando. Usa las voces del teléfono, una voz en la nube (OpenAI, ElevenLabs,
+  Azure, Fish Audio, Inworld) o tu propio servidor.
 - **Busca en todos los paneles a la vez.** Encuentra ese mensaje de error entre todos tus agentes y ve directo a él.
 - **Hecha para las dos plataformas.** La misma app y el mismo comportamiento en iPhone y Android, en inglés y español, en claro
   y oscuro.
@@ -62,7 +63,7 @@ Configuración paso a paso: [Primeros pasos](docs/getting-started.es.md).
 
 Remote Shell se conecta **directo** de tu teléfono a tu máquina por SSH. No hay ningún servidor en medio, ni cuentas, ni
 analítica ni rastreo. El teléfono crea su propia llave, guardada en el almacenamiento seguro del sistema, y la identidad de la
-máquina queda fijada. Las voces y el dictado en la nube son opcionales y usan tus propias claves.
+máquina queda fijada. Las voces y el dictado en la nube son opcionales y usan tus propias API keys.
 
 Los detalles y qué datos van a dónde: [Seguridad y privacidad](docs/security-and-privacy.es.md). Para reportar una
 vulnerabilidad, mira [SECURITY.md](SECURITY.md).
