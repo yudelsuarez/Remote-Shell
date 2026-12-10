@@ -332,7 +332,6 @@ public partial class Pane : ContentPage, IQueryAttributable
 		SideHeader.SubtitleText = $"{RemoteSettings.User}@{RemoteSettings.Host}";
 		SideTabs.ApplyLanguage();
 		Screen.ApplyTheme();
-		ShowThemeKey();
 		ApplyLayout();
 		ShowSideRefresh();
 		OpenStream();
@@ -571,7 +570,6 @@ public partial class Pane : ContentPage, IQueryAttributable
 	private void Theme_Changed(object? sender, EventArgs e)
 	{
 		_terminal?.Colors = DisplayColors();
-		ShowThemeKey();
 	}
 
 	// Core display colors for attachment and terminals started from the phone.
@@ -681,18 +679,6 @@ public partial class Pane : ContentPage, IQueryAttributable
 		if (_leadRoom <= 0) { return; }
 		Strip.FitName(NewKey.IsVisible ? _leadRoom - NewKey.WidthRequest - ((Grid)NewKey.Parent).ColumnSpacing : _leadRoom);
 	}
-
-	// The theme key: the sun while the app is dark (a tap goes light), the moon while it is light (a tap goes dark).
-	private void ShowThemeKey()
-	{
-		bool dark = Application.Current?.RequestedTheme == AppTheme.Dark;
-		Lbl_Theme.Text = dark ? "" : "";
-		SemanticProperties.SetDescription(ThemeKey, i18n.Translate(dark ? "Light theme" : "Dark theme"));
-	}
-
-	// One tap: the other of light and dark, saved as the same Appearance setting the Settings page shows (App.ApplyAppTheme).
-	private void ThemeKey_Tapped(object? sender, TappedEventArgs e) =>
-		App.ApplyAppTheme(Application.Current?.RequestedTheme == AppTheme.Dark ? "Light" : "Dark");
 
 	// Keep this page during connection attempts, retrying disconnects, and clean background disconnections.
 	private static bool Tolerated => App.Herdr.State is SessionState.Connected or SessionState.Connecting or SessionState.Reconnecting or SessionState.Disconnected;

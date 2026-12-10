@@ -1391,7 +1391,7 @@
          and Mac actions stay side by side without gaps regardless of the pane name. -->
     <Style x:Key="Hdr.Lead" TargetType="Grid">
         <Setter Property="ColumnDefinitions" Value="*,Auto"/>
-        <Setter Property="ColumnSpacing" Value="8"/>
+        <Setter Property="ColumnSpacing" Value="4"/>
     </Style>
     <Style x:Key="Hdr.IconAcc" TargetType="Label" BasedOn="{StaticResource Hdr.Icon}">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Acc}, Dark={StaticResource AccDark}}"/>

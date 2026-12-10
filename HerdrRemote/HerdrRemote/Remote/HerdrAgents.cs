@@ -783,6 +783,12 @@ internal sealed class HerdrAgents
 			string live = Live(record["title"]?.GetValue<string>() ?? "");
 			titles[address] = live;
 			const string piPrefix = "π - ";
+			// Pi leaves its title when it exits (measured: Claude Code, Codex and OpenCode clear theirs): with no program reporting and the
+			// terminal's own program in front again, that title names nothing.
+			if (app is null && live.StartsWith(piPrefix, StringComparison.Ordinal) && record["foreground"]?["pid"]?.GetValue<long>() is { } front && front == record["pid"]?.GetValue<long>() && record["argv"] is JsonArray { Count: > 0 } own && Path.GetFileName(own[0]?.GetValue<string>()) != "pi")
+			{
+				live = "";
+			}
 			string? piName = null;
 			if (listed is { Key: "pi" or "gentle-shell" } piProgram && live.StartsWith(piPrefix, StringComparison.Ordinal) && FolderOf(address) is { } cwd)
 			{

@@ -14,11 +14,11 @@
             <BoxView Grid.Row="0" Grid.RowSpan="4" Style="{StaticResource Side.Line}"/>
         </Grid>
         <pages:Header x:Name="Header" Grid.Row="0" Grid.Column="1" BackTapped="Header_BackTapped" ActionTapped="Header_ActionTapped">
-            <!-- Pane pill replaces the title after Back. The new-menu "+" hides for terminals outside a space. -->
+            <!-- Pane pill replaces the title after Back. The new-menu "+" hides for terminals outside a space; it is 32 wide and 4 from the pill so the name gets the room. -->
             <pages:Header.Lead>
                 <Grid Style="{StaticResource Hdr.Lead}">
                     <pages:PaneStrip x:Name="Strip" Grid.Column="0" HorizontalOptions="Fill"/>
-                    <Grid x:Name="NewKey" Grid.Column="1" Style="{StaticResource Hdr.Button}" IsVisible="False">
+                    <Grid x:Name="NewKey" Grid.Column="1" Style="{StaticResource Hdr.Button}" WidthRequest="32" IsVisible="False">
                         <Grid.GestureRecognizers>
                             <TapGestureRecognizer Tapped="NewKey_Tapped"/>
                         </Grid.GestureRecognizers>
@@ -26,15 +26,6 @@
                     </Grid>
                 </Grid>
             </pages:Header.Lead>
-            <!-- One-tap light/dark switch beside the Mac action, using the same 40x40 target. -->
-            <pages:Header.Accessory>
-                <Grid x:Name="ThemeKey" Style="{StaticResource Hdr.Button}">
-                    <Grid.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="ThemeKey_Tapped"/>
-                    </Grid.GestureRecognizers>
-                    <Label x:Name="Lbl_Theme" Style="{StaticResource Hdr.Icon}"/>
-                </Grid>
-            </pages:Header.Accessory>
         </pages:Header>
         <!-- The terminal and its overlays. -->
         <Grid x:Name="TerminalLayer" Grid.Row="1" Grid.Column="1" RowSpacing="0" ColumnSpacing="0">

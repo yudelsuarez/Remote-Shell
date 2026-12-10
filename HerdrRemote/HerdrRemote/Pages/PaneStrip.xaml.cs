@@ -93,6 +93,19 @@ public partial class PaneStrip : ContentView
 	}
 
 	// Show the terminal's position in its ordered group; hide the pill if no group contains it.
+	// The pill's text reads as the agents list row. Under a reporting terminal (the list's sub-agent row) it is the pane's own name.
+	// Otherwise it is the space, then the row's title for an agent or the pane's own name for a plain terminal or an empty title.
+	private static string Shown(AgentTerminal terminal, Dictionary<string, AgentTerminal> all)
+	{
+		HashSet<string> seen = [terminal.Address];
+		for (AgentTerminal? up = all.GetValueOrDefault(terminal.Parent ?? ""); up is not null && seen.Add(up.Address); up = all.GetValueOrDefault(up.Parent ?? ""))
+		{
+			if (up.Word is not null) { return terminal.Name; }
+		}
+		string own = terminal.Word is null || terminal.Title.Length == 0 ? terminal.Name : terminal.Title;
+		return terminal.Space.Length == 0 || own == terminal.Space ? own : $"{terminal.Space} · {own}";
+	}
+
 	// Include the current tab's tree key and live terminals in the cache key so only layout changes redraw the map.
 	internal void Show(List<AgentSpace> spaces, string address)
 	{
@@ -101,8 +114,8 @@ public partial class PaneStrip : ContentView
 		List<AgentTerminal> terminals = group?.Terminals ?? [];
 		AgentTab? tab = group?.Tabs.Find(t => t.Terminals.Exists(terminal => terminal.Address == address));
 		JsonObject? root = group is { Id.Length: > 0 } && tab?.Root is { } tree && LayoutMap.Pieces(tree) > 1 ? tree : null;
-		string shown = $"{group?.Name}\n{(root is null ? "" : $"{tab!.Key}\t{string.Join(",", tab.Terminals.Select(t => t.Address))}")}\n"
-			+ string.Join("\n", terminals.Select(terminal => $"{terminal.Address}\t{terminal.Name}\t{terminal.Word}\t{terminal.Address == address}"));
+		Dictionary<string, AgentTerminal> all = App.Herdr.Agents.Terminals;
+		string shown = $"{group?.Name}\n{(root is null ? "" : $"{tab!.Key}\t{string.Join(",", tab.Terminals.Select(t => t.Address))}")}\n" + string.Join("\n", terminals.Select(terminal => $"{terminal.Address}\t{Shown(terminal, all)}\t{terminal.Word}\t{terminal.Address == address}"));
 		if (shown == _shown) { return; }
 		_shown = shown;
 		_ids = [.. terminals.Select(terminal => terminal.Address)];
@@ -113,38 +126,45 @@ public partial class PaneStrip : ContentView
 		string status = open.Word ?? "";
 		string color = StatusColorKey(status);
 		Dot.SetAppTheme<Brush>(Shape.FillProperty, new SolidColorBrush(App.Res<Color>(color)), new SolidColorBrush(App.Res<Color>(color + "Dark")));
-		Lbl_Name.Text = open.Name;
+		Lbl_Name.Text = Shown(open, all);
 		Lbl_Count.Text = string.Format(CultureInfo.CurrentCulture, "{0}/{1}", _ids.IndexOf(address) + 1, _ids.Count);
 		Lbl_Count.IsVisible = _space is not null && root is null;
 		MapSlot.Content = root is null ? null : new LayoutMap(root, App.Herdr.Agents.Terminals.Keys.ToHashSet(), address);
 		MapSlot.IsVisible = root is not null;
 		Lbl_Chev.IsVisible = _space is not null;
-		SemanticProperties.SetDescription(Pill, $"{open.Name}, {StatusText(status)}");
+		SemanticProperties.SetDescription(Pill, $"{Shown(open, all)}, {StatusText(status)}");
 		// Recalculate name width when the count or chevron appears or disappears.
 		if (_room > 0) { FitName(_room); }
 	}
 
-	// The pill's name may grow to fill this width (the header's room for it, on every change of it): the room less the pill's padding,
-	// dot, the count or the map and the chevron while shown, and the spacing between them; never under the style's 44.
+	// The pill's name may grow to fill this width (the header's room for it, on every change of it).
 	public void FitName(double room)
 	{
 		_room = room;
+		LimitName();
+		// On iOS a new width limit can retain the old measurement (observed: 189 allowed, 44 laid out), and a label shown in this same
+		// pass still measures 0 (observed: the chevron cut off beside a truncated name). Limit again and measure both row and strip again.
+		Dispatcher.Dispatch(() =>
+		{
+			LimitName();
+			((IView)Lbl_Name).InvalidateMeasure();
+			((IView)PillRow).InvalidateMeasure();
+			((IView)Pill).InvalidateMeasure();
+			InvalidateMeasure();
+		});
+	}
+
+	// The name's limit: the room less the pill's padding, dot, the count or the map and the chevron while shown, and the spacing between
+	// them; never under the style's 44.
+	private void LimitName()
+	{
 		double rest = Pill.Padding.HorizontalThickness + Dot.WidthRequest + PillRow.Spacing;
 		foreach (Label label in new[] { Lbl_Count, Lbl_Chev }.Where(label => label.IsVisible))
 		{
 			rest += label.Measure(double.PositiveInfinity, double.PositiveInfinity).Width + PillRow.Spacing;
 		}
 		if (MapSlot.IsVisible && MapSlot.Content is { } map) { rest += map.WidthRequest + PillRow.Spacing; }
-		Lbl_Name.MaximumWidthRequest = Math.Max(44, room - rest);
-		// On iOS a new width limit can retain the old measurement (observed: 189 allowed, 44 laid out).
-		// Measure both row and strip again.
-		Dispatcher.Dispatch(() =>
-		{
-			((IView)Lbl_Name).InvalidateMeasure();
-			((IView)PillRow).InvalidateMeasure();
-			((IView)Pill).InvalidateMeasure();
-			InvalidateMeasure();
-		});
+		Lbl_Name.MaximumWidthRequest = Math.Max(44, _room - rest);
 	}
 
 	// The pane next to paneId in chip order (direction +1 or -1), null at either end.
