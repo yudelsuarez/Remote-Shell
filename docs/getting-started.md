@@ -53,7 +53,8 @@ With the default OpenSSH configuration, use:
 
 - **Herdr tab:** your spaces, their tabs and panes, and every agent with its state. Tap a pane to open its terminal; hold it, or use its menu, to move it to another tab or space, or out of its space, to rename it or to close it.
 - **In a terminal:** the key bar gives you Esc, Tab, Ctrl and arrows; the microphone dictates; hold on the text and choose
-  **Read from here** to listen to it; tap a web link to open or share it.
+  **Read from here** to listen to it; while you mark text, a magnifier above your finger shows the letters under it; tap
+  a web link to open or share it.
 - **Reader tab:** paste any text and have it read aloud.
 - **Settings:** theme, language, keys and shortcuts, reading voice and dictation.
 

@@ -13,6 +13,7 @@
 import type { Terminal } from '@xterm/xterm';
 import { Anchors, type CellTags, type Holder, type Point, type Span } from './anchor';
 import { AlternateSelection, captureCells, proveCells, rowEvidence, type Run } from './alternate-selection';
+import { Magnifier } from './magnifier';
 
 export type { Point } from './anchor';
 
@@ -94,6 +95,7 @@ export class Selection {
   private markedRevision = -1;
   private lost = false;
   private readonly handles: Record<'start' | 'end', HTMLElement>;
+  private readonly magnifier: Magnifier;
   // Hide the menu during scrolling or pinching; retain the last reported state to avoid duplicate messages.
   private moving = false;
   private menuSent = 'null';
@@ -112,9 +114,11 @@ export class Selection {
 
   constructor(private readonly deps: SelectionDeps) {
     this.handles = { start: newHandle(), end: newHandle() };
+    this.magnifier = new Magnifier(deps.term);
   }
 
   setTheme(accent: string): void {
+    this.magnifier.setTheme(accent);
     for (const handle of Object.values(this.handles)) {
       for (const part of Array.from(handle.children)) {
         (part as HTMLElement).style.background = accent;
@@ -153,6 +157,7 @@ export class Selection {
     }
     this.dragging = 'end';
     this.show(true);
+    if (word !== null) { this.magnifier.aim(clientX, clientY, this.handles.end); }
   }
 
   // Double tap uses the same editable range and menu as a hold.
@@ -195,6 +200,8 @@ export class Selection {
         this.dragging = which;
         this.handleDrag = true;
         this.place();
+        // The lens opens on the end being taken, at the middle of its row.
+        this.magnifier.aim(box.left + box.width / 2, box.top + (box.height - KNOB_PX) / 2, handle);
         return 'handle';
       }
     }
@@ -227,6 +234,7 @@ export class Selection {
     if (scroll && !canScroll) { this.stopEdgeScroll(); return true; }
     if (scroll) { term.scrollLines(direction); }
     const point = this.pointAt(clientX, y, true);
+    this.magnifier.aim(clientX, y, this.handles[this.dragging]);
     if (point !== null) {
       if (this.kept === null) {
         // History trimmed since the last drawing moved the terminal's own selection; the kept end follows it before the new point is set.
@@ -275,6 +283,7 @@ export class Selection {
       return false;
     }
     this.stopEdgeScroll();
+    this.magnifier.hide();
     this.handleDrag = false;
     if (!commit && this.at !== null) { this.clear(); return true; }
     if (this.kept !== null) {
@@ -366,6 +375,7 @@ export class Selection {
 
   clear(): void {
     this.stopEdgeScroll();
+    this.magnifier.hide();
     this.handleDrag = false;
     this.start = null;
     this.end = null;
@@ -596,6 +606,7 @@ export class Selection {
 
   // Position live actions at their proved cells and keep Copy available without live geometry.
   place(): void {
+    this.magnifier.refresh();
     const screen = this.screen().getBoundingClientRect();
     const term = this.deps.term;
     const cellWidth = screen.width / term.cols;
