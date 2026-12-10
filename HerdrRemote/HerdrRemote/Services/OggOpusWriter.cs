@@ -7,6 +7,8 @@ namespace HerdrRemote.Services;
 // Compresses mono 16-bit PCM to Opus and writes it as an Ogg Opus stream (RFC 7845): the OpusHead and OpusTags pages, then
 // one page per second of 20 ms packets, ending with a page flagged end-of-stream whose position trims the encoder's padding.
 // The managed Concentus encoder is the same on iOS and Android. Not thread-safe; the caller serializes Write and Finish.
+// Made without a bitrate it compresses nothing: it writes packets another writer already compressed (WritePacket), so a
+// piece of a recording is sent without compressing it again.
 internal sealed class OggOpusWriter
 {
 	// Ogg positions count 48 kHz samples whatever the input rate.
@@ -27,7 +29,7 @@ internal sealed class OggOpusWriter
 	private static readonly uint[] Crc = BuildCrc();
 
 	private readonly Stream _output;
-	private readonly IOpusEncoder _encoder;
+	private readonly IOpusEncoder? _encoder;
 	private readonly short[] _frame;
 	private readonly int _granulesPerSample;
 	private readonly int _preSkip;
@@ -43,15 +45,23 @@ internal sealed class OggOpusWriter
 	private long _inputSamples;
 	private long _encodedGranules;
 
-	public OggOpusWriter(Stream output, int sampleRate, int bitrate)
+	// Receives each compressed packet as it is made; the span is valid only during the call.
+	internal delegate void PacketHandler(ReadOnlySpan<byte> packet);
+	public PacketHandler? Packet;
+
+	public OggOpusWriter(Stream output, int sampleRate, int bitrate = 0)
 	{
 		_output = output;
-		OpusCodecFactory.AttemptToUseNativeLibrary = false;
-		_encoder = OpusCodecFactory.CreateEncoder(sampleRate, 1, OpusApplication.OPUS_APPLICATION_VOIP);
-		_encoder.Bitrate = bitrate;
 		_frame = new short[sampleRate / FramesPerSecond];
 		_granulesPerSample = GranuleRate / sampleRate;
-		_preSkip = _encoder.Lookahead * _granulesPerSample;
+		if (bitrate > 0)
+		{
+			OpusCodecFactory.AttemptToUseNativeLibrary = false;
+			_encoder = OpusCodecFactory.CreateEncoder(sampleRate, 1, OpusApplication.OPUS_APPLICATION_VOIP);
+			_encoder.Bitrate = bitrate;
+			_preSkip = _encoder.Lookahead * _granulesPerSample;
+		}
+		// Without an encoder the pre-skip stays zero: packets taken from the middle of another stream are not trimmed.
 		// OpusHead (RFC 7845, 19 bytes): the name, version 1, one channel, pre-skip, input rate; gain and mapping stay zero.
 		Span<byte> head = stackalloc byte[19];
 		"OpusHead"u8.CopyTo(head);
@@ -84,7 +94,7 @@ internal sealed class OggOpusWriter
 	// Pads with silence until the encoder has put out every input sample, then writes the last page. The stream stays open.
 	public void Finish()
 	{
-		long end = _preSkip + _inputSamples * _granulesPerSample;
+		long end = _encoder is null ? _encodedGranules : _preSkip + _inputSamples * _granulesPerSample;
 		while (_encodedGranules < end)
 		{
 			_frame.AsSpan(_frameFill).Clear();
@@ -97,9 +107,16 @@ internal sealed class OggOpusWriter
 	private void EncodeFrame()
 	{
 		_frameFill = 0;
+		int length = _encoder!.Encode(_frame, _frame.Length, _packet, _packet.Length);
+		WritePacket(_packet.AsSpan(0, length));
+		Packet?.Invoke(_packet.AsSpan(0, length));
+	}
+
+	// One packet of one 20 ms frame, already compressed.
+	public void WritePacket(ReadOnlySpan<byte> packet)
+	{
 		if (_packets == PacketsPerPage || _segmentCount + MaxPacketBytes / SegmentBytes + 1 > MaxSegments) { WritePage(0, _encodedGranules); }
-		int length = _encoder.Encode(_frame, _frame.Length, _packet, _packet.Length);
-		AddPacket(_packet.AsSpan(0, length));
+		AddPacket(packet);
 		_encodedGranules += _frame.Length * _granulesPerSample;
 	}
 

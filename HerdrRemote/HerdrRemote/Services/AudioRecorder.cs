@@ -38,6 +38,9 @@ internal sealed partial class AudioRecorder : IDisposable
 	internal delegate void SamplesHandler(ReadOnlySpan<short> samples);
 	public SamplesHandler? Samples;
 
+	// Receives every compressed 20 ms packet on the native thread, before Samples gets the block that completed its frame.
+	public OggOpusWriter.PacketHandler? Packets;
+
 	// Seconds of audio recorded so far: 16-bit mono PCM is two bytes a sample.
 	public double Seconds { get { lock (_gate) { return _dataBytes / (2.0 * SampleRate); } } }
 
@@ -47,7 +50,7 @@ internal sealed partial class AudioRecorder : IDisposable
 		try
 		{
 			_file = new FileStream(Path, FileMode.Create, FileAccess.Write, FileShare.Read);
-			_ogg = new OggOpusWriter(_file, SampleRate, Bitrate);
+			_ogg = new OggOpusWriter(_file, SampleRate, Bitrate) { Packet = Packets };
 			if (StartNative()) { return true; }
 		}
 		catch (Exception ex) { Debug.WriteLine($"[Dictation] recorder start failed: {ex.GetType().Name}"); }

@@ -13,6 +13,14 @@ public partial class DictationDraft : ContentView
 	private bool _live;
 	// The point where the words go, as last shown: it places the mark and tells which side of it a tap fell on.
 	private int _liveAt;
+	// While live the words enter letter by letter: the text to show, how much of it before the mark is shown so far, and
+	// the timer that shows more. A step shows a sixth of what is left every 33 ms, so new words are complete in about the
+	// 0.4 s the server takes to send the next ones, at 30 changes a second.
+	private const int TypingSteps = 6;
+	private static readonly TimeSpan TypingStep = TimeSpan.FromMilliseconds(33);
+	private readonly IDispatcherTimer _typing;
+	private string _liveText = "";
+	private int _liveShown;
 	// A tap on the text while live: the touched offset, counted from the start when before the mark, from the end otherwise.
 	private (int Offset, bool FromEnd)? _tapped;
 	private bool _focusWhenEditing;
@@ -27,6 +35,9 @@ public partial class DictationDraft : ContentView
 	{
 		InitializeComponent();
 		_cardPadding = Card.Padding;
+		_typing = Dispatcher.CreateTimer();
+		_typing.Interval = TypingStep;
+		_typing.Tick += (_, _) => Type();
 		ApplyLanguage();
 		// The platform view can get its size after the text was put in it (the draft shown again on returning to the pane, the
 		// box growing): the point is brought into view when that size arrives. With focus the platform does it itself.
@@ -167,6 +178,9 @@ public partial class DictationDraft : ContentView
 		{
 			_live = true;
 			_tapped = null;
+			_liveText = text;
+			_liveAt = at;
+			_liveShown = at;
 			if (Field.IsFocused)
 			{
 				_ = Field.HideSoftInputAsync(CancellationToken.None);
@@ -175,16 +189,27 @@ public partial class DictationDraft : ContentView
 			Field.IsReadOnly = true;
 			Cover.IsVisible = true;
 		}
+		// What is already shown and has not changed stays; the rest enters from there.
+		_liveShown = Math.Min(_liveShown, text.AsSpan(0, at).CommonPrefixLength(_liveText.AsSpan(0, _liveAt)));
+		_liveText = text;
 		_liveAt = at;
-		string shown = text.Insert(at, Mark);
-		if (Field.Text == shown) { return; }
-		SetField(shown, at);
+		Type();
+	}
+
+	// Shows the next letters of the live text, and stops the timer when all of them are shown.
+	private void Type()
+	{
+		_liveShown += (_liveAt - _liveShown + TypingSteps - 1) / TypingSteps;
+		string shown = string.Concat(_liveText.AsSpan(0, _liveShown), Mark, _liveText.AsSpan(_liveAt));
+		if (Field.Text != shown) { SetField(shown, _liveShown); }
+		if (_liveShown < _liveAt) { _typing.Start(); } else { _typing.Stop(); }
 	}
 
 	// Editing returns: the text without the mark, the cursor at the touched point or where the session left the words.
 	private void EndLive(string text, int landed)
 	{
 		_live = false;
+		_typing.Stop();
 		Field.IsReadOnly = false;
 		Cover.IsVisible = false;
 		int caret = _tapped is not { } tap ? landed : tap.FromEnd ? text.Length - tap.Offset : tap.Offset;
@@ -269,8 +294,8 @@ public partial class DictationDraft : ContentView
 		{
 			// The mark is not part of the draft: offsets after it move back by its length.
 			int length = Math.Max(0, (Field.Text ?? "").Length - Mark.Length);
-			int offset = Math.Clamp(shown > _liveAt ? shown - Mark.Length : shown, 0, length);
-			_tapped = offset < _liveAt ? (offset, false) : (length - offset, true);
+			int offset = Math.Clamp(shown > _liveShown ? shown - Mark.Length : shown, 0, length);
+			_tapped = offset < _liveShown ? (offset, false) : (length - offset, true);
 		}
 		LiveTapped?.Invoke();
 	}

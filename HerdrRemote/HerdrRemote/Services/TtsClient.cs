@@ -244,20 +244,52 @@ internal sealed class TtsClient
 		}
 	}
 
-	// Your server (OpenAI-compatible): the whole recording goes to /audio/transcriptions and one piece of at most
-	// SelfHostedStt.RouteLimit goes to /audio/transcriptions/provisional, where the server answers with a faster model.
-	// The key is sent only when saved.
-	public async Task<ApiReply<string>> SelfHostedTranscribeAsync(string baseUrl, string? key, string model, string language, bool provisional, Stream audio, string prompt, TimeSpan timeout, CancellationToken ct)
+	// One word of a transcription, as the server wrote it with its own spaces, and the seconds of the audio it was said in.
+	public readonly record struct HeardWord(string Text, double Start, double End);
+
+	// Words is null when the server gave no word times, or not for every word.
+	public sealed record Transcript(string Text, HeardWord[]? Words);
+
+	// Your server (OpenAI-compatible): the recording, or one piece of it, goes to /audio/transcriptions; with `words` each
+	// word's times are asked for as well. The key is sent only when saved.
+	public async Task<ApiReply<Transcript>> SelfHostedTranscribeAsync(string baseUrl, string? key, string model, string language, bool words, Stream audio, string prompt, TimeSpan timeout, CancellationToken ct)
 	{
 		StreamContent file = new(audio);
 		file.Headers.ContentType = new MediaTypeHeaderValue("audio/ogg");
-		string shortLanguage = ShortLanguage(language);
-		using HttpRequestMessage request = new(HttpMethod.Post, ServerRoot(baseUrl) + "/audio/transcriptions" + (provisional ? "/provisional" : ""))
+		MultipartFormDataContent form = OpenAiForm(file, model, ShortLanguage(language), prompt);
+		if (words)
 		{
-			Content = OpenAiForm(file, model, shortLanguage, prompt),
-		};
+			form.Add(new StringContent("verbose_json"), "response_format");
+			form.Add(new StringContent("word"), "timestamp_granularities[]");
+		}
+		using HttpRequestMessage request = new(HttpMethod.Post, ServerRoot(baseUrl) + "/audio/transcriptions") { Content = form };
 		if (!string.IsNullOrEmpty(key)) { request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {key}"); }
-		return TranscriptionText("selfhosted", await SendAsync(request, timeout, ct).ConfigureAwait(false));
+		ApiReply<byte[]> reply = await SendAsync(request, timeout, ct).ConfigureAwait(false);
+		if (reply.Status is < 200 or > 299) { return new(reply.Status, null, reply.Error); }
+		try
+		{
+			using JsonDocument doc = JsonDocument.Parse(reply.Value!);
+			JsonElement root = doc.RootElement;
+			HeardWord[]? heard = root.TryGetProperty("words", out JsonElement list) && list.ValueKind == JsonValueKind.Array ? Words(list) : null;
+			return new(reply.Status, new(Text(root, "text") ?? "", heard), null);
+		}
+		catch (JsonException)
+		{
+			Debug.WriteLine("[Tts] transcription reply invalid");
+			return new(reply.Status, null, "catalog_schema");
+		}
+	}
+
+	// The words with their times, or null when one of them has no time: it cannot be placed in the audio.
+	private static HeardWord[]? Words(JsonElement list)
+	{
+		List<HeardWord> words = [];
+		foreach (JsonElement word in list.EnumerateArray())
+		{
+			if (word.ValueKind != JsonValueKind.Object || !word.TryGetProperty("start", out JsonElement start) || start.ValueKind != JsonValueKind.Number || !word.TryGetProperty("end", out JsonElement end) || end.ValueKind != JsonValueKind.Number) { return null; }
+			words.Add(new(Text(word, "word") ?? "", start.GetDouble(), end.GetDouble()));
+		}
+		return [.. words];
 	}
 
 	private static HttpRequestMessage Json<T>(HttpMethod method, string url, T body, JsonTypeInfo<T> info)
